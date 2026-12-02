@@ -23,6 +23,10 @@ const CORE_CRITICAL_EXCLUSIONS = new Set([
 
 let _layeredPackages = new Set();
 
+export function resetLayeredPackages() {
+    _layeredPackages = new Set();
+}
+
 export function queryLayeredPackagesAsync() {
     try {
         const proc = new Gio.Subprocess({

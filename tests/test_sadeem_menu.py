@@ -155,7 +155,7 @@ class TestSadeemMenuTileBoard(unittest.TestCase):
                 self.assertIn("launchUninstaller", code)
                 self.assertIn("bindTooltip", code)
                 self.assertIn("_menuRootStack.set_child_above_sibling(this._contextMenu, null)", code)
-                self.assertIn("refreshSeenAppsAsync().then(() => this.refreshStripOnly())", code)
+                self.assertIn("refreshSeenAppsAsync().then(() => { if (this._destroyed || !this.menu) return; this.refreshStripOnly(); })", code)
                 self.assertIn("DragManager", code)
                 self.assertIn("ResizeOverlay", code)
                 self.assertIn("this._resizeOverlay.syncBounds(geom.totalWidth, geom.totalHeight)", code)
@@ -1127,6 +1127,131 @@ class TestSadeemMenuTileBoard(unittest.TestCase):
         self.assertEqual(res.returncode, 0, f"GJS RTL live resize anchoring test failed:\n{res.stderr}\n{res.stdout}")
         self.assertIn("RTL_LIVE_RESIZE_ANCHORING_OK", res.stdout)
 
+
+    def test_v101_wave2_fixes_and_live_gjs_checks(self):
+        with open(os.path.join(MENU_DIR, "extension.js"), "r", encoding="utf-8") as f:
+            ext_src = f.read()
+        with open(os.path.join(MENU_DIR, "contextMenu.js"), "r", encoding="utf-8") as f:
+            ctx_src = f.read()
+        with open(os.path.join(MENU_DIR, "menuUI.js"), "r", encoding="utf-8") as f:
+            ui_src = f.read()
+        with open(os.path.join(MENU_DIR, "resizeManager.js"), "r", encoding="utf-8") as f:
+            rm_src = f.read()
+        with open(os.path.join(MENU_DIR, "dragManager.js"), "r", encoding="utf-8") as f:
+            dm_src = f.read()
+        with open(os.path.join(MENU_DIR, "groupModal.js"), "r", encoding="utf-8") as f:
+            gm_src = f.read()
+        with open(os.path.join(MENU_DIR, "bottomStrip.js"), "r", encoding="utf-8") as f:
+            bs_src = f.read()
+        with open(os.path.join(MENU_DIR, "i18n.js"), "r", encoding="utf-8") as f:
+            i18n_src = f.read()
+        with open(os.path.join(MENU_DIR, "appData.js"), "r", encoding="utf-8") as f:
+            ad_src = f.read()
+
+        # 1. Lockscreen protection, multi-handler overlay-key block/unblock, resetLayeredPackages
+        self.assertNotIn("Shell.ActionMode.ALL", ext_src)
+        self.assertIn("Shell.ActionMode.NORMAL | Shell.ActionMode.OVERVIEW", ext_src)
+        self.assertIn("SignalMatchType.UNBLOCKED", ext_src)
+        self.assertIn("_blockedHandlerIds", ext_src)
+        self.assertIn("resetLayeredPackages", ctx_src)
+        self.assertIn("resetLayeredPackages()", ext_src)
+
+        # 2. Post-destroy async guards in menuUI.js
+        self.assertIn("this._destroyed = true", ui_src)
+        self.assertIn("if (this._destroyed || !this.menu) return;", ui_src)
+        self.assertIn("if (!this._destroyed && this.menu && this._viewMode === 'search'", ui_src)
+
+        # 3. Top-anchored resize handle, cancel restore, batched settings commit
+        self.assertIn("openFromTop", rm_src)
+        self.assertIn("Clutter.CursorType.S_RESIZE", rm_src)
+        self.assertIn("this._rootStack?.set_size?.(s.startW, s.startH)", rm_src)
+        self.assertIn("_commitResizedDimensions", ui_src)
+        self.assertIn("_suppressResizeSettings", ui_src)
+
+        # 4. Drag state reset, in-flight lock, GroupModal commitAndClose, tooltip flip, RTL langs
+        self.assertIn("_resetActorButtonState", dm_src)
+        self.assertIn("remove_style_pseudo_class?.('active')", dm_src)
+        self.assertIn("_refreshSeenPromise", ad_src)
+        self.assertIn("_commitAndClose", gm_src)
+        self.assertLess(gm_src.index("this.close();\n            if (needsRename)"), gm_src.index("onRename?.(group.id, pendingText);"))
+        self.assertIn("belowY", bs_src)
+        self.assertIn("Clutter.get_default_text_direction() === Clutter.TextDirection.RTL", i18n_src)
+
+        # 5. Spec compiles schemas inside ${EXTDIR}/schemas and uses '* ' changelog headers
+        with open(os.path.join(REPO_ROOT, "sadeem-menu.spec"), "r", encoding="utf-8") as f:
+            spec = f.read()
+        self.assertIn('glib-compile-schemas --strict "${EXTDIR}/schemas"', spec)
+        self.assertIn('"${EXTDIR}/schemas/org.sadeem.menu.gschema.xml"', spec)
+        changelog = spec.split("%changelog", 1)[1]
+        for line in changelog.splitlines():
+            if re.match(r"^[-*]\s+(Mon|Tue|Wed|Thu|Fri|Sat|Sun)\s+", line):
+                self.assertTrue(line.startswith("* "), f"Invalid %changelog header prefix: {line}")
+
+        # Live GJS behavioral checks for top-anchored resize, disabledSmartGroups collision exclusion, in-flight lock, and I18n.isRtl
+        script = f"""
+        import * as ResizeMgr from 'file://{os.path.join(MENU_DIR, "resizeManager.js")}';
+        import * as AppData from 'file://{os.path.join(MENU_DIR, "appData.js")}';
+        import * as I18n from 'file://{os.path.join(MENU_DIR, "i18n.js")}';
+
+        // Top-anchored resize handle bounds (openFromTop = true)
+        const topLtr = ResizeMgr.computeResizeHandleBounds(1140, 680, false, 6, 14, true);
+        if (topLtr.top.y !== 674 || topLtr.side.y !== 0 || topLtr.corner.y !== 666 || topLtr.corner.x !== 1126)
+            throw new Error('Top-anchored LTR handle bounds mismatch: ' + JSON.stringify(topLtr));
+        const topRtl = ResizeMgr.computeResizeHandleBounds(1140, 680, true, 6, 14, true);
+        if (topRtl.top.y !== 674 || topRtl.top.x !== 14 || topRtl.side.x !== 0 || topRtl.side.y !== 0 || topRtl.corner.x !== 0 || topRtl.corner.y !== 666)
+            throw new Error('Top-anchored RTL handle bounds mismatch: ' + JSON.stringify(topRtl));
+
+        // I18n.isRtl supports ar/he/fa/ur and rejects en
+        for (const rtlLang of ['ar', 'he', 'fa', 'ur', 'he_IL.UTF-8']) {{
+            if (!I18n.isRtl(rtlLang))
+                throw new Error('Expected isRtl=true for ' + rtlLang);
+        }}
+        if (I18n.isRtl('en') || I18n.isRtl('fr'))
+            throw new Error('Expected isRtl=false for LTR language');
+
+        // Disabled smart groups must not reserve invisible cells during auto-placement
+        const apps = [
+            {{ id: 'org.mozilla.firefox.desktop', name: 'Firefox', untranslatedName: 'Firefox', categories: ['Network'], exec: 'firefox' }},
+            {{ id: 'org.gnome.Nautilus.desktop', name: 'Files', untranslatedName: 'Files', categories: ['System'], exec: 'nautilus' }},
+            {{ id: 'org.gnome.Software.desktop', name: 'Software', untranslatedName: 'Software', categories: ['PackageManager'], exec: 'gnome-software' }},
+            {{ id: 'org.gnome.TextEditor.desktop', name: 'Text Editor', untranslatedName: 'Text Editor', categories: ['Utility'], exec: 'gnome-text-editor' }},
+            {{ id: 'net.supertuxkart.SuperTuxKart.desktop', name: 'SuperTuxKart', untranslatedName: 'SuperTuxKart', categories: ['Game'], exec: 'supertuxkart' }},
+            {{ id: 'org.gnome.Ptyxis.desktop', name: 'Ptyxis', untranslatedName: 'Ptyxis', categories: ['System'], exec: 'ptyxis' }},
+        ];
+        const layDisabled = AppData.mutateLayoutPlaceBoardItem('{{}}', {{
+            itemType: 'app',
+            itemId: 'org.gnome.Ptyxis.desktop',
+            targetCol: null,
+            targetRow: null,
+            records: apps,
+            autoCategorize: true,
+            disabledSmartGroups: ['games'],
+        }});
+        const parsedDisabled = JSON.parse(layDisabled);
+        if (parsedDisabled.board_items.some(it => it.type === 'group' && it.id === 'games'))
+            throw new Error('Disabled smart group games must not be materialized into layout');
+
+        // Concurrent refreshSeenAppsAsync calls share in-flight promise
+        const mgr = new AppData.AppDataManager({{
+            settings: {{ get_string: () => '{{}}', set_string: () => true, get_boolean: () => true, get_int: () => 3, get_strv: () => [] }},
+            appSystem: {{ get_installed: () => [], lookup_app: () => null }},
+            appUsage: {{ get_most_used: () => [] }},
+        }});
+        mgr._seenState = {{ version: 1, apps: {{}} }};
+        const p1 = mgr.refreshSeenAppsAsync([]);
+        const p2 = mgr.refreshSeenAppsAsync([]);
+        if (mgr._refreshSeenPromise === null)
+            throw new Error('Expected in-flight _refreshSeenPromise to be active');
+        await Promise.all([p1, p2]);
+        if (mgr._refreshSeenPromise !== null)
+            throw new Error('Expected _refreshSeenPromise to clear after completion');
+        mgr.destroy();
+
+        print('SADEEM_MENU_WAVE2_OK');
+        """
+        res = _run_gjs_script(script)
+        self.assertEqual(res.returncode, 0, f"GJS Wave 2 check failed:\n{res.stderr}\n{res.stdout}")
+        self.assertIn("SADEEM_MENU_WAVE2_OK", res.stdout)
 
     def test_spec_and_license(self):
         with open(os.path.join(REPO_ROOT, "sadeem-menu.spec"), "r", encoding="utf-8") as f:

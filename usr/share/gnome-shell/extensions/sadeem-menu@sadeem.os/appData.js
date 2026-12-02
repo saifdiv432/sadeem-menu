@@ -522,8 +522,31 @@ function buildSmartRecordsMap(records, config) {
     return map;
 }
 
-function materializeBoardConfig(config, records, recordsById, autoCategorize = true) {
+function isBoardItemHidden(item, autoCategorize, disabledSet) {
+    return item?.type === 'group' && Boolean(SMART_GROUP_DEFS[item.id]) && (!autoCategorize || disabledSet.has(item.id));
+}
+
+function computeVisibleBoardRects(boardItems, autoCategorize, disabledSet) {
+    const visible = boardItems.filter(it => !isBoardItemHidden(it, autoCategorize, disabledSet));
+    return TileLayout.computeUnifiedBoardRects(visible);
+}
+
+function placeVisibleBoardItemAt(boardItems, key, targetCol, targetRow, autoCategorize, disabledSet) {
+    const hidden = [];
+    const visible = [];
+    for (const it of boardItems) {
+        if (isBoardItemHidden(it, autoCategorize, disabledSet))
+            hidden.push(it);
+        else
+            visible.push(it);
+    }
+    const nextVisible = TileLayout.placeBoardItemAt(visible, key, targetCol, targetRow);
+    return [...nextVisible, ...hidden];
+}
+
+function materializeBoardConfig(config, records, recordsById, autoCategorize = true, disabledSmartGroups = []) {
     const removedSet = new Set(config.removed_groups);
+    const disabledSet = new Set(Array.isArray(disabledSmartGroups) ? disabledSmartGroups : []);
     const excludedGlobal = new Set(config.excluded_apps);
 
     // Seed initial unified 2D Free Board cleanly on first run:
@@ -543,7 +566,7 @@ function materializeBoardConfig(config, records, recordsById, autoCategorize = t
             const smartMap = buildSmartRecordsMap(records, config);
             let smartColOffset = 0;
             for (const sid of SMART_GROUP_ORDER) {
-                if (removedSet.has(sid))
+                if (removedSet.has(sid) || disabledSet.has(sid))
                     continue;
                 const matched = smartMap.get(sid) || [];
                 if (matched.length === 0)
@@ -566,7 +589,7 @@ function materializeBoardConfig(config, records, recordsById, autoCategorize = t
     if (autoCategorize) {
         const smartMap = buildSmartRecordsMap(records, config);
         for (const sid of SMART_GROUP_ORDER) {
-            if (removedSet.has(sid))
+            if (removedSet.has(sid) || disabledSet.has(sid))
                 continue;
             const matched = smartMap.get(sid) || [];
             if (matched.length === 0)
@@ -602,7 +625,7 @@ export function computeTileBoardModel({ records, layoutJson = '{}', autoCategori
     const removedSet = new Set(config.removed_groups);
     const disabledSet = new Set(Array.isArray(disabledSmartGroups) ? disabledSmartGroups : []);
 
-    materializeBoardConfig(config, records, recordsById, autoCategorize);
+    materializeBoardConfig(config, records, recordsById, autoCategorize, disabledSmartGroups);
 
     const items = [];
     const groups = [];
@@ -732,6 +755,7 @@ export function mutateLayoutPlaceBoardItem(
         targetRow = null,
         records = [],
         autoCategorize = true,
+        disabledSmartGroups = [],
     }
 ) {
     if (!itemId)
@@ -744,13 +768,14 @@ export function mutateLayoutPlaceBoardItem(
 
     const config = parseLayoutConfig(layoutJson);
     const recordsById = new Map(records.map(r => [r.id, r]));
-    materializeBoardConfig(config, records, recordsById, autoCategorize);
+    const disabledSet = new Set(Array.isArray(disabledSmartGroups) ? disabledSmartGroups : []);
+    materializeBoardConfig(config, records, recordsById, autoCategorize, disabledSmartGroups);
 
     if (itemType === 'group') {
         if (!hasExplicitTarget)
             return serializeLayoutConfig(config);
         const key = `group:${itemId}`;
-        config.board_items = TileLayout.placeBoardItemAt(config.board_items, key, targetCol, targetRow);
+        config.board_items = placeVisibleBoardItemAt(config.board_items, key, targetCol, targetRow, autoCategorize, disabledSet);
         return serializeLayoutConfig(config);
     }
 
@@ -766,7 +791,7 @@ export function mutateLayoutPlaceBoardItem(
             config.board_items.push(loose);
         }
         if (!Number.isInteger(loose.col) || loose.col < 0 || !Number.isInteger(loose.row) || loose.row < 0) {
-            const packed = TileLayout.computeUnifiedBoardRects(config.board_items);
+            const packed = computeVisibleBoardRects(config.board_items, autoCategorize, disabledSet);
             const placed = packed.rects.find(r => r.item?.type === 'app' && r.item?.id === itemId);
             if (placed) {
                 loose.col = placed.col;
@@ -781,11 +806,13 @@ export function mutateLayoutPlaceBoardItem(
         config.board_items.push(loose);
     }
 
-    config.board_items = TileLayout.placeBoardItemAt(
+    config.board_items = placeVisibleBoardItemAt(
         config.board_items,
         `app:${itemId}`,
         targetCol,
-        targetRow
+        targetRow,
+        autoCategorize,
+        disabledSet
     );
     return serializeLayoutConfig(config);
 }
@@ -801,6 +828,7 @@ export function mutateLayoutMergeAppsIntoGroup(
         name = '',
         records = [],
         autoCategorize = true,
+        disabledSmartGroups = [],
     }
 ) {
     if (!targetAppId || !sourceAppId || targetAppId === sourceAppId)
@@ -808,7 +836,8 @@ export function mutateLayoutMergeAppsIntoGroup(
 
     const config = parseLayoutConfig(layoutJson);
     const recordsById = new Map(records.map(r => [r.id, r]));
-    materializeBoardConfig(config, records, recordsById, autoCategorize);
+    const disabledSet = new Set(Array.isArray(disabledSmartGroups) ? disabledSmartGroups : []);
+    materializeBoardConfig(config, records, recordsById, autoCategorize, disabledSmartGroups);
 
     const targetIdx = config.board_items.findIndex(it => it.type === 'app' && it.id === targetAppId);
     if (targetIdx < 0)
@@ -836,11 +865,13 @@ export function mutateLayoutMergeAppsIntoGroup(
     else
         config.board_items = config.board_items.filter(it => !(it.type === 'app' && it.id === sourceAppId));
 
-    config.board_items = TileLayout.placeBoardItemAt(
+    config.board_items = placeVisibleBoardItemAt(
         config.board_items,
         `group:${newGroupId}`,
         resolvedCol,
-        resolvedRow
+        resolvedRow,
+        autoCategorize,
+        disabledSet
     );
 
     return {
@@ -858,6 +889,7 @@ export function mutateLayoutAddAppToGroupItem(
         removeLoose = false,
         records = [],
         autoCategorize = true,
+        disabledSmartGroups = [],
     }
 ) {
     if (!targetGroupId || !appId)
@@ -865,7 +897,7 @@ export function mutateLayoutAddAppToGroupItem(
 
     const config = parseLayoutConfig(layoutJson);
     const recordsById = new Map(records.map(r => [r.id, r]));
-    materializeBoardConfig(config, records, recordsById, autoCategorize);
+    materializeBoardConfig(config, records, recordsById, autoCategorize, disabledSmartGroups);
 
     if (sourceGroupId && sourceGroupId !== targetGroupId)
         removeAppFromBoardGroupInternal(config, sourceGroupId, appId);
@@ -902,6 +934,7 @@ export function mutateLayoutExtractAppToBoard(
         targetRow = null,
         records = [],
         autoCategorize = true,
+        disabledSmartGroups = [],
     }
 ) {
     if (!groupId || !appId)
@@ -909,7 +942,8 @@ export function mutateLayoutExtractAppToBoard(
 
     const config = parseLayoutConfig(layoutJson);
     const recordsById = new Map(records.map(r => [r.id, r]));
-    materializeBoardConfig(config, records, recordsById, autoCategorize);
+    const disabledSet = new Set(Array.isArray(disabledSmartGroups) ? disabledSmartGroups : []);
+    materializeBoardConfig(config, records, recordsById, autoCategorize, disabledSmartGroups);
 
     removeAppFromBoardGroupInternal(config, groupId, appId);
     config.excluded_apps = config.excluded_apps.filter(id => id !== appId);
@@ -919,21 +953,25 @@ export function mutateLayoutExtractAppToBoard(
         config.board_items.push({ type: 'app', id: appId });
 
     if (Number.isInteger(targetCol) && targetCol >= 0 && Number.isInteger(targetRow) && targetRow >= 0) {
-        config.board_items = TileLayout.placeBoardItemAt(
+        config.board_items = placeVisibleBoardItemAt(
             config.board_items,
             `app:${appId}`,
             targetCol,
-            targetRow
+            targetRow,
+            autoCategorize,
+            disabledSet
         );
     } else {
-        const packed = TileLayout.computeUnifiedBoardRects(config.board_items);
+        const packed = computeVisibleBoardRects(config.board_items, autoCategorize, disabledSet);
         const looseRect = packed.rects.find(r => r.item?.type === 'app' && r.item?.id === appId);
         if (looseRect) {
-            config.board_items = TileLayout.placeBoardItemAt(
+            config.board_items = placeVisibleBoardItemAt(
                 config.board_items,
                 `app:${appId}`,
                 looseRect.col,
-                looseRect.row
+                looseRect.row,
+                autoCategorize,
+                disabledSet
             );
         }
     }
@@ -943,53 +981,56 @@ export function mutateLayoutExtractAppToBoard(
 
 export function mutateLayoutRemoveAppFromBoardGroup(
     layoutJson,
-    { groupId, appId, records = [], autoCategorize = true }
+    { groupId, appId, records = [], autoCategorize = true, disabledSmartGroups = [] }
 ) {
     if (!groupId || !appId)
         return layoutJson;
     const config = parseLayoutConfig(layoutJson);
     const recordsById = new Map(records.map(r => [r.id, r]));
-    materializeBoardConfig(config, records, recordsById, autoCategorize);
+    materializeBoardConfig(config, records, recordsById, autoCategorize, disabledSmartGroups);
     removeAppFromBoardGroupInternal(config, groupId, appId);
     return serializeLayoutConfig(config);
 }
 
 export function mutateLayoutRemoveLooseApp(
     layoutJson,
-    { appId, records = [], autoCategorize = true }
+    { appId, records = [], autoCategorize = true, disabledSmartGroups = [] }
 ) {
     if (!appId)
         return layoutJson;
     const config = parseLayoutConfig(layoutJson);
     const recordsById = new Map(records.map(r => [r.id, r]));
-    materializeBoardConfig(config, records, recordsById, autoCategorize);
+    materializeBoardConfig(config, records, recordsById, autoCategorize, disabledSmartGroups);
     config.board_items = config.board_items.filter(it => !(it.type === 'app' && it.id === appId));
     return serializeLayoutConfig(config);
 }
 
 export function mutateLayoutSetGroupCardSize(
     layoutJson,
-    { groupId, cardSize, records = [], autoCategorize = true }
+    { groupId, cardSize, records = [], autoCategorize = true, disabledSmartGroups = [] }
 ) {
     if (!groupId)
         return layoutJson;
     const config = parseLayoutConfig(layoutJson);
     const recordsById = new Map(records.map(r => [r.id, r]));
-    materializeBoardConfig(config, records, recordsById, autoCategorize);
+    const disabledSet = new Set(Array.isArray(disabledSmartGroups) ? disabledSmartGroups : []);
+    materializeBoardConfig(config, records, recordsById, autoCategorize, disabledSmartGroups);
 
     const grp = config.board_items.find(it => it.type === 'group' && it.id === groupId);
     if (!grp)
         return serializeLayoutConfig(config);
 
     grp.cardSize = TileLayout.normalizeGroupCardSize(cardSize);
-    const packed = TileLayout.computeUnifiedBoardRects(config.board_items);
+    const packed = computeVisibleBoardRects(config.board_items, autoCategorize, disabledSet);
     const rect = packed.rects.find(r => r.key === `group:${groupId}`);
     if (rect) {
-        config.board_items = TileLayout.placeBoardItemAt(
+        config.board_items = placeVisibleBoardItemAt(
             config.board_items,
             `group:${groupId}`,
             rect.col,
-            rect.row
+            rect.row,
+            autoCategorize,
+            disabledSet
         );
     }
 
@@ -1002,11 +1043,13 @@ export function mutateLayoutCreateGroup(
     targetCol = null,
     targetRow = null,
     records = [],
-    autoCategorize = true
+    autoCategorize = true,
+    disabledSmartGroups = []
 ) {
     const config = parseLayoutConfig(layoutJson);
     const recordsById = new Map(records.map(r => [r.id, r]));
-    materializeBoardConfig(config, records, recordsById, autoCategorize);
+    const disabledSet = new Set(Array.isArray(disabledSmartGroups) ? disabledSmartGroups : []);
+    materializeBoardConfig(config, records, recordsById, autoCategorize, disabledSmartGroups);
 
     const newId = `custom_${config.next_group_counter}`;
     config.next_group_counter += 1;
@@ -1026,7 +1069,7 @@ export function mutateLayoutCreateGroup(
     config.board_items.push(grp);
 
     if (Number.isInteger(grp.col) && Number.isInteger(grp.row))
-        config.board_items = TileLayout.placeBoardItemAt(config.board_items, `group:${newId}`, grp.col, grp.row);
+        config.board_items = placeVisibleBoardItemAt(config.board_items, `group:${newId}`, grp.col, grp.row, autoCategorize, disabledSet);
 
     return {
         layoutJson: serializeLayoutConfig(config),
@@ -1039,13 +1082,14 @@ export function mutateLayoutRenameGroup(
     groupId,
     newName,
     records = [],
-    autoCategorize = true
+    autoCategorize = true,
+    disabledSmartGroups = []
 ) {
     if (!groupId)
         return layoutJson;
     const config = parseLayoutConfig(layoutJson);
     const recordsById = new Map(records.map(r => [r.id, r]));
-    materializeBoardConfig(config, records, recordsById, autoCategorize);
+    materializeBoardConfig(config, records, recordsById, autoCategorize, disabledSmartGroups);
 
     const clean = typeof newName === 'string' ? newName.trim() : '';
     const grp = config.board_items.find(it => it.type === 'group' && it.id === groupId);
@@ -1059,13 +1103,14 @@ export function mutateLayoutDeleteGroup(
     layoutJson,
     groupId,
     records = [],
-    autoCategorize = true
+    autoCategorize = true,
+    disabledSmartGroups = []
 ) {
     if (!groupId)
         return layoutJson;
     const config = parseLayoutConfig(layoutJson);
     const recordsById = new Map(records.map(r => [r.id, r]));
-    materializeBoardConfig(config, records, recordsById, autoCategorize);
+    materializeBoardConfig(config, records, recordsById, autoCategorize, disabledSmartGroups);
 
     config.board_items = config.board_items.filter(it => !(it.type === 'group' && it.id === groupId));
     if (SMART_GROUP_DEFS[groupId] && !config.removed_groups.includes(groupId))
@@ -1078,7 +1123,8 @@ export function mutateLayoutRestoreSmartGroup(
     layoutJson,
     groupId,
     records = [],
-    autoCategorize = true
+    autoCategorize = true,
+    disabledSmartGroups = []
 ) {
     if (!groupId || !SMART_GROUP_DEFS[groupId])
         return layoutJson;
@@ -1087,7 +1133,7 @@ export function mutateLayoutRestoreSmartGroup(
         return layoutJson;
     config.removed_groups = config.removed_groups.filter(id => id !== groupId);
     const recordsById = new Map(records.map(r => [r.id, r]));
-    materializeBoardConfig(config, records, recordsById, autoCategorize);
+    materializeBoardConfig(config, records, recordsById, autoCategorize, disabledSmartGroups);
     return serializeLayoutConfig(config);
 }
 
@@ -1144,6 +1190,7 @@ export class AppDataManager {
             'seen-apps.json',
         ]);
         this._seenState = null;
+        this._refreshSeenPromise = null;
         this._destroyed = false;
     }
 
@@ -1182,15 +1229,11 @@ export class AppDataManager {
 
     getBoardModel(records = null) {
         const list = records || this.getInstalledRecords();
-        let disabledSmartGroups = [];
-        try {
-            disabledSmartGroups = this._settings.get_strv('disabled-smart-groups') || [];
-        } catch (_e) {}
         return computeTileBoardModel({
             records: list,
             layoutJson: this._settings.get_string('layout-config'),
             autoCategorize: this._settings.get_boolean('auto-categorize'),
-            disabledSmartGroups,
+            disabledSmartGroups: this._getDisabledSmartGroups(),
         });
     }
 
@@ -1218,45 +1261,60 @@ export class AppDataManager {
     }
 
     async refreshSeenAppsAsync(records = null) {
-        const list = records || this.getInstalledRecords();
-        if (this._seenState === null)
-            this._seenState = await this._readSeenStateFileAsync();
-
         if (this._destroyed)
             return [];
+        if (this._refreshSeenPromise)
+            return this._refreshSeenPromise;
 
-        const userRecords = list.filter(r => r.isUserScoped && r.filename);
-        const enriched = await Promise.all(
-            userRecords.map(async rec => {
-                let mtimeSec = 0;
-                try {
-                    const file = Gio.File.new_for_path(rec.filename);
-                    const info = await file.query_info_async(
-                        'time::modified',
-                        Gio.FileQueryInfoFlags.NONE,
-                        GLib.PRIORITY_DEFAULT,
-                        null
-                    );
-                    mtimeSec = Number(info.get_attribute_uint64('time::modified')) || 0;
-                } catch (_e) {}
-                return {
-                    id: rec.id,
-                    filename: rec.filename,
-                    mtimeSec,
-                };
-            })
-        );
+        const run = (async () => {
+            const list = records || this.getInstalledRecords();
+            if (this._seenState === null)
+                this._seenState = await this._readSeenStateFileAsync();
 
-        if (this._destroyed)
-            return [];
+            if (this._destroyed)
+                return [];
 
-        const nowSec = Math.floor(Date.now() / 1000);
-        const { state, changed } = reconcileSeenApps(enriched, this._seenState, nowSec);
-        this._seenState = state;
-        if (changed)
-            await this._writeSeenStateFileAsync(state);
+            const userRecords = list.filter(r => r.isUserScoped && r.filename);
+            const enriched = await Promise.all(
+                userRecords.map(async rec => {
+                    let mtimeSec = 0;
+                    try {
+                        const file = Gio.File.new_for_path(rec.filename);
+                        const info = await file.query_info_async(
+                            'time::modified',
+                            Gio.FileQueryInfoFlags.NONE,
+                            GLib.PRIORITY_DEFAULT,
+                            null
+                        );
+                        mtimeSec = Number(info.get_attribute_uint64('time::modified')) || 0;
+                    } catch (_e) {}
+                    return {
+                        id: rec.id,
+                        filename: rec.filename,
+                        mtimeSec,
+                    };
+                })
+            );
 
-        return this.getRecentlyInstalledRecords(list);
+            if (this._destroyed)
+                return [];
+
+            const nowSec = Math.floor(Date.now() / 1000);
+            const { state, changed } = reconcileSeenApps(enriched, this._seenState, nowSec);
+            this._seenState = state;
+            if (changed)
+                await this._writeSeenStateFileAsync(state);
+
+            return this.getRecentlyInstalledRecords(list);
+        })();
+
+        this._refreshSeenPromise = run;
+        try {
+            return await run;
+        } finally {
+            if (this._refreshSeenPromise === run)
+                this._refreshSeenPromise = null;
+        }
     }
 
     getRecentlyInstalledRecords(records = null, count = null) {
@@ -1307,6 +1365,14 @@ export class AppDataManager {
         } catch (_e) {}
     }
 
+    _getDisabledSmartGroups() {
+        try {
+            return this._settings.get_strv('disabled-smart-groups') || [];
+        } catch (_e) {
+            return [];
+        }
+    }
+
     _getAutoFlag() {
         return this._settings.get_boolean('auto-categorize');
     }
@@ -1325,6 +1391,7 @@ export class AppDataManager {
             ...params,
             records: list,
             autoCategorize: this._getAutoFlag(),
+            disabledSmartGroups: this._getDisabledSmartGroups(),
         }));
     }
 
@@ -1334,6 +1401,7 @@ export class AppDataManager {
             ...params,
             records: list,
             autoCategorize: this._getAutoFlag(),
+            disabledSmartGroups: this._getDisabledSmartGroups(),
         });
         if (result?.layoutJson) {
             this._setLayout(result.layoutJson);
@@ -1348,6 +1416,7 @@ export class AppDataManager {
             ...params,
             records: list,
             autoCategorize: this._getAutoFlag(),
+            disabledSmartGroups: this._getDisabledSmartGroups(),
         }));
     }
 
@@ -1366,6 +1435,7 @@ export class AppDataManager {
             appId,
             records: list,
             autoCategorize: this._getAutoFlag(),
+            disabledSmartGroups: this._getDisabledSmartGroups(),
         }));
     }
 
@@ -1378,6 +1448,7 @@ export class AppDataManager {
             targetRow,
             records: list,
             autoCategorize: this._getAutoFlag(),
+            disabledSmartGroups: this._getDisabledSmartGroups(),
         }));
     }
 
@@ -1388,6 +1459,7 @@ export class AppDataManager {
             appId,
             records: list,
             autoCategorize: this._getAutoFlag(),
+            disabledSmartGroups: this._getDisabledSmartGroups(),
         }));
     }
 
@@ -1398,6 +1470,7 @@ export class AppDataManager {
             cardSize,
             records: list,
             autoCategorize: this._getAutoFlag(),
+            disabledSmartGroups: this._getDisabledSmartGroups(),
         }));
     }
 
@@ -1409,7 +1482,8 @@ export class AppDataManager {
             targetCol,
             targetRow,
             list,
-            this._getAutoFlag()
+            this._getAutoFlag(),
+            this._getDisabledSmartGroups()
         );
         if (result?.layoutJson) {
             this._setLayout(result.layoutJson);
@@ -1425,7 +1499,8 @@ export class AppDataManager {
             groupId,
             newName,
             list,
-            this._getAutoFlag()
+            this._getAutoFlag(),
+            this._getDisabledSmartGroups()
         ));
     }
 
@@ -1435,7 +1510,8 @@ export class AppDataManager {
             this._getLayout(),
             groupId,
             list,
-            this._getAutoFlag()
+            this._getAutoFlag(),
+            this._getDisabledSmartGroups()
         ));
     }
 
@@ -1445,7 +1521,8 @@ export class AppDataManager {
             this._getLayout(),
             groupId,
             list,
-            this._getAutoFlag()
+            this._getAutoFlag(),
+            this._getDisabledSmartGroups()
         );
         if (next !== this._getLayout())
             this._setLayout(next);
@@ -1457,6 +1534,7 @@ export class AppDataManager {
 
     destroy() {
         this._destroyed = true;
+        this._refreshSeenPromise = null;
         this._seenState = null;
         this._appSystem = null;
         this._appUsage = null;

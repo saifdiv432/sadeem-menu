@@ -344,14 +344,19 @@ export class MenuTooltipOverlay extends St.Widget {
         this._label.visible = true;
         try {
             const [rx, ry] = containerActor.get_transformed_position();
+            const [, rh] = containerActor.get_transformed_size?.() || [0, 0];
             const [ax, ay] = actor.get_transformed_position();
-            const [aw] = actor.get_transformed_size();
+            const [aw, ah] = actor.get_transformed_size();
             const [, , natW, natH] = this._label.get_preferred_size();
             const tw = natW || 80;
             const th = natH || 24;
+            const aboveY = (ay - ry) - th - 6;
+            const belowY = (ay - ry) + (ah || 0) + 6;
+            const fitsBelow = !rh || (belowY + th + 8 <= rh);
+            const ty = (aboveY < 46 && fitsBelow) ? belowY : Math.max(8, aboveY);
             this._label.set_position(
                 Math.round(TileLayout.clampNumber((ax - rx) + (aw - tw) / 2, 8, Math.max(8, maxWidth - tw - 8))),
-                Math.round(Math.max(8, (ay - ry) - th - 6))
+                Math.round(ty)
             );
         } catch (_e) {}
     }

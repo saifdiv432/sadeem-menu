@@ -1,5 +1,5 @@
 Name:           sadeem-menu
-Version:        %{?pkg_version}%{!?pkg_version:1.0.0}
+Version:        %{?pkg_version}%{!?pkg_version:1.0.1}
 Release:        1
 Summary:        Sadeem Menu — Unified 2D Free-Board & Compact Group Application Menu for GNOME Shell
 License:        GPL-3.0-or-later
@@ -24,7 +24,7 @@ Super_L key binding.
 
 %install
 EXTDIR="%{buildroot}%{_datadir}/gnome-shell/extensions/sadeem-menu@sadeem.os"
-install -d -m 0755 "${EXTDIR}"
+install -d -m 0755 "${EXTDIR}/schemas"
 for f in \
   appData.js \
   boardView.js \
@@ -44,6 +44,8 @@ for f in \
 do
   install -m 0644 "usr/share/gnome-shell/extensions/sadeem-menu@sadeem.os/${f}" "${EXTDIR}/${f}"
 done
+install -m 0644 usr/share/glib-2.0/schemas/org.sadeem.menu.gschema.xml "${EXTDIR}/schemas/org.sadeem.menu.gschema.xml"
+glib-compile-schemas --strict "${EXTDIR}/schemas"
 
 install -D -m 0644 usr/share/glib-2.0/schemas/org.sadeem.menu.gschema.xml \
   %{buildroot}%{_datadir}/glib-2.0/schemas/org.sadeem.menu.gschema.xml
@@ -55,5 +57,12 @@ install -D -m 0644 usr/share/glib-2.0/schemas/org.sadeem.menu.gschema.xml \
 %{_datadir}/glib-2.0/schemas/org.sadeem.menu.gschema.xml
 
 %changelog
+* Wed Dec 02 2026 Sadeem OS <saifdiv432@users.noreply.github.com> - 1.0.1-1
+- Restrict Super overlay-key binding to NORMAL | OVERVIEW, block/unblock all overlay-key handlers, and reset _layeredPackages on disable
+- Guard async .then()/.catch() and idle callbacks in menuUI.js against post-destroy access
+- Support top-anchored bottom resize handle with inverted dy, restore dimensions on ResizeOverlay.cancel(), and batch resize GSettings writes
+- Clear stuck St.Button :active/hover state after drag release, exclude disabled-smart-groups from board materialization/collisions, add in-flight lock to refreshSeenAppsAsync, unify GroupModal close/rename, flip topbar tooltips below, and expand I18n.isRtl() for Clutter RTL and ar/he/fa/ur
+- Package and strictly compile extension schemas under ${EXTDIR}/schemas in sadeem-menu.spec
+
 * Sun Nov 29 2026 Sadeem OS <saifdiv432@users.noreply.github.com> - 1.0.0-1
 - Initial standalone RPM release (v1.0.0) split from Sadeem OS

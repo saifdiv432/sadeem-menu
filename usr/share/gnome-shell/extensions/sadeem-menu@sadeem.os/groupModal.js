@@ -34,6 +34,7 @@ export class GroupModalOverlay extends St.Widget {
         this._groupId = null;
         this._suppressCommit = false;
         this._nameEntry = null;
+        this._commitAndClose = null;
         this._cleanupIdleId = null;
 
         this._backdrop = new St.Widget({
@@ -43,7 +44,10 @@ export class GroupModalOverlay extends St.Widget {
             y_expand: true,
         });
         this._backdrop.connect('button-press-event', () => {
-            this.close();
+            if (this._commitAndClose)
+                this._commitAndClose();
+            else
+                this.close();
             return Clutter.EVENT_STOP;
         });
 
@@ -116,7 +120,7 @@ export class GroupModalOverlay extends St.Widget {
             x_expand: true,
         });
 
-        const initialTitle = group.name || '';
+        let initialTitle = group.name || '';
         const nameEntry = new St.Entry({
             text: initialTitle,
             hint_text: I18n.t('name_group_hint'),
@@ -131,9 +135,22 @@ export class GroupModalOverlay extends St.Widget {
             if (this._suppressCommit || !this._isOpen)
                 return;
             const clean = (nameEntry.get_text() || '').trim();
-            if (clean !== initialTitle)
+            if (clean !== initialTitle) {
+                initialTitle = clean;
                 onRename?.(group.id, clean);
+            }
         };
+        const commitAndClose = () => {
+            const pendingText = (nameEntry.get_text() || '').trim();
+            const needsRename = !this._suppressCommit && this._isOpen && pendingText !== initialTitle;
+            this.close();
+            if (needsRename) {
+                initialTitle = pendingText;
+                onRename?.(group.id, pendingText);
+            }
+        };
+        this._commitAndClose = commitAndClose;
+
         const ct = nameEntry.get_clutter_text();
         ct.connect('activate', () => {
             commitRename();
@@ -152,10 +169,7 @@ export class GroupModalOverlay extends St.Widget {
             reactive: true,
             child: closeIcon,
         });
-        closeBtn.connect('clicked', () => {
-            commitRename();
-            this.close();
-        });
+        closeBtn.connect('clicked', commitAndClose);
 
         header.add_child(nameEntry);
         header.add_child(closeBtn);
@@ -270,6 +284,7 @@ export class GroupModalOverlay extends St.Widget {
         this._groupId = null;
         this.visible = false;
         this._nameEntry = null;
+        this._commitAndClose = null;
         this._cleanupIdleId = GLib.idle_add(GLib.PRIORITY_DEFAULT, () => {
             this._cleanupIdleId = null;
             if (!this._isOpen) {
@@ -289,6 +304,7 @@ export class GroupModalOverlay extends St.Widget {
         this._groupId = null;
         this.visible = false;
         this._nameEntry = null;
+        this._commitAndClose = null;
         this._card?.destroy_all_children();
         this._suppressCommit = false;
         super.destroy();

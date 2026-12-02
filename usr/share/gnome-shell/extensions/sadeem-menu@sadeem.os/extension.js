@@ -8,10 +8,12 @@ import { Extension } from 'resource:///org/gnome/shell/extensions/extension.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import { AppDataManager } from './appData.js';
+import { resetLayeredPackages } from './contextMenu.js';
 import { SadeemPanelButton } from './menuUI.js';
 import { SearchEngine } from './searchEngine.js';
 
 const MUTTER_SCHEMA = 'org.gnome.mutter';
+const ALLOWED_OVERLAY_MODES = Shell.ActionMode.NORMAL | Shell.ActionMode.OVERVIEW;
 
 class SuperOverlayBinder {
     constructor(onToggleMenu) {
@@ -19,7 +21,7 @@ class SuperOverlayBinder {
         this._enabled = false;
         this._mutterSettings = new Gio.Settings({ schema_id: MUTTER_SCHEMA });
         this._savedOverlayKey = this._mutterSettings.get_value('overlay-key');
-        this._defaultHandlerId = null;
+        this._blockedHandlerIds = [];
         this._overlaySigId = null;
         this._startupSigId = null;
         this._ignoreChange = false;
@@ -41,7 +43,7 @@ class SuperOverlayBinder {
         } catch (_e) {}
         this._ignoreChange = false;
 
-        Main.wm.allowKeybinding('overlay-key', Shell.ActionMode.ALL);
+        Main.wm.allowKeybinding('overlay-key', ALLOWED_OVERLAY_MODES);
 
         if (Main.layoutManager?._startingUp) {
             this._startupSigId = Main.layoutManager.connect('startup-complete', () => {
@@ -61,20 +63,25 @@ class SuperOverlayBinder {
         if (this._overlaySigId)
             return;
 
+        this._blockedHandlerIds = [];
         try {
-            const defaultId = GObject.signal_handler_find(global.display, { signalId: 'overlay-key' });
-            if (defaultId) {
-                this._defaultHandlerId = defaultId;
-                GObject.signal_handler_block(global.display, defaultId);
+            const gtype = global.display?.constructor?.$gtype;
+            const sigId = gtype ? GObject.signal_lookup('overlay-key', gtype) : 0;
+            const mask = GObject.SignalMatchType.ID | GObject.SignalMatchType.UNBLOCKED;
+            let guard = 0;
+            while (sigId && guard++ < 64) {
+                const hid = GObject.signal_handler_find(global.display, mask, sigId, 0, null, null, null);
+                if (!hid)
+                    break;
+                GObject.signal_handler_block(global.display, hid);
+                this._blockedHandlerIds.push(hid);
             }
-        } catch (_e) {
-            this._defaultHandlerId = null;
-        }
+        } catch (_e) {}
 
-        Main.wm.allowKeybinding('overlay-key', Shell.ActionMode.ALL);
+        Main.wm.allowKeybinding('overlay-key', ALLOWED_OVERLAY_MODES);
         this._overlaySigId = global.display.connect('overlay-key', () => {
             this._onToggleMenu();
-            Main.wm.allowKeybinding('overlay-key', Shell.ActionMode.ALL);
+            Main.wm.allowKeybinding('overlay-key', ALLOWED_OVERLAY_MODES);
         });
     }
 
@@ -98,12 +105,12 @@ class SuperOverlayBinder {
             this._overlaySigId = null;
         }
 
-        if (this._defaultHandlerId) {
+        for (const hid of this._blockedHandlerIds) {
             try {
-                GObject.signal_handler_unblock(global.display, this._defaultHandlerId);
+                GObject.signal_handler_unblock(global.display, hid);
             } catch (_e) {}
-            this._defaultHandlerId = null;
         }
+        this._blockedHandlerIds = [];
 
         this._ignoreChange = true;
         try {
@@ -112,7 +119,7 @@ class SuperOverlayBinder {
         this._ignoreChange = false;
 
         try {
-            Main.wm.allowKeybinding('overlay-key', Shell.ActionMode.NORMAL | Shell.ActionMode.OVERVIEW);
+            Main.wm.allowKeybinding('overlay-key', ALLOWED_OVERLAY_MODES);
         } catch (_e) {}
     }
 
@@ -156,7 +163,9 @@ export default class SadeemMenuExtension extends Extension {
         const instSig = this._appSystem.connect('installed-changed', () => {
             this._button?.markInstalledChanged();
             this._appData?.refreshSeenAppsAsync().then(() => {
-                this._button?.refreshStripOnly();
+                if (!this._button || this._button._destroyed || !this._button.menu)
+                    return;
+                this._button.refreshStripOnly();
             }).catch(() => {});
         });
         this._signals.push({ obj: this._appSystem, id: instSig });
@@ -212,6 +221,8 @@ export default class SadeemMenuExtension extends Extension {
 
         this._appData?.destroy();
         this._appData = null;
+
+        resetLayeredPackages();
 
         this._appSystem = null;
         this._appUsage = null;

@@ -161,10 +161,12 @@ export class DragManager {
             const [sx, sy] = ev.get_coords();
             const resolution = this._computeDropResolution(sx, sy);
             const dragSnapshot = { kind: this._pending.kind, payload: this._pending.payload };
+            const srcActor = this._pending.actor;
             this._cleanupDragVisuals();
             this._disconnectCapture();
             this._pending = null;
             this._scheduleResetSuppressClick();
+            this._resetActorButtonState(srcActor);
             this._onDrop?.(dragSnapshot, resolution);
             return Clutter.EVENT_STOP;
         }
@@ -371,12 +373,28 @@ export class DragManager {
         }
     }
 
+    _resetActorButtonState(actor) {
+        if (!actor || actor.is_destroyed?.())
+            return;
+        try {
+            actor.fake_release?.();
+            actor.remove_style_pseudo_class?.('active');
+            actor.remove_style_pseudo_class?.('hover');
+            if ('hover' in actor)
+                actor.hover = false;
+            actor.sync_hover?.();
+        } catch (_e) {}
+    }
+
     cancel() {
+        const srcActor = this._pending?.started ? this._pending.actor : null;
         this._disconnectCapture();
         this._cleanupDragVisuals();
         if (this._pending?.started)
             this._scheduleResetSuppressClick();
         this._pending = null;
+        if (srcActor)
+            this._resetActorButtonState(srcActor);
     }
 
     destroy() {

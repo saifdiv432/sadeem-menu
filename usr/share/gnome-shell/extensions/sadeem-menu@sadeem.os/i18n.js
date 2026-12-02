@@ -1,7 +1,9 @@
 // i18n.js - Complete 10-language translations for Sadeem Menu (GNOME 51 ESM)
+import Clutter from 'gi://Clutter';
 import GLib from 'gi://GLib';
 
 export const SUPPORTED_LANGUAGES = ['ar', 'en', 'fr', 'es', 'de', 'tr', 'ru', 'pt', 'it', 'zh'];
+const RTL_LANGS = new Set(['ar', 'he', 'fa', 'ur']);
 
 export const STRINGS = {
     ar: {
@@ -728,9 +730,28 @@ export function getCurrentLang() {
     return 'en';
 }
 
+function getPrimaryLangCode() {
+    try {
+        const langs = GLib.get_language_names();
+        for (const l of langs) {
+            const code = l.split(':')[0].split('.')[0].split('_')[0].split('@')[0].toLowerCase();
+            if (code && code !== 'c' && code !== 'posix')
+                return code;
+        }
+    } catch (_e) {}
+    return getCurrentLang();
+}
+
 export function isRtl(langCode = null) {
-    const lang = langCode || getCurrentLang();
-    return lang === 'ar';
+    if (!langCode) {
+        try {
+            if (globalThis.global?.stage && Clutter.get_default_text_direction() === Clutter.TextDirection.RTL)
+                return true;
+        } catch (_e) {}
+    }
+    const raw = langCode || getPrimaryLangCode();
+    const norm = String(raw).split(':')[0].split('.')[0].split('_')[0].split('@')[0].toLowerCase();
+    return RTL_LANGS.has(norm);
 }
 
 export function t(key, params = {}, langOverride = null) {

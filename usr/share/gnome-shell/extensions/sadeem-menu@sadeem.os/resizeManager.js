@@ -5,26 +5,27 @@ import St from 'gi://St';
 
 import * as TileLayout from './tileLayout.js';
 
-export function computeResizeHandleBounds(width, height, isRtl, edgePx = 6, cornerPx = 14) {
+export function computeResizeHandleBounds(width, height, isRtl, edgePx = 6, cornerPx = 14, openFromTop = false) {
     const w = Math.max(0, Math.round(Number(width) || 0));
     const h = Math.max(0, Math.round(Number(height) || 0));
     const rtl = Boolean(isRtl);
+    const fromTop = Boolean(openFromTop);
     return {
         top: {
             x: rtl ? cornerPx : 0,
-            y: 0,
+            y: fromTop ? Math.max(0, h - edgePx) : 0,
             width: Math.max(1, w - cornerPx),
             height: edgePx,
         },
         side: {
             x: rtl ? 0 : Math.max(0, w - edgePx),
-            y: cornerPx,
+            y: fromTop ? 0 : cornerPx,
             width: edgePx,
             height: Math.max(1, h - cornerPx),
         },
         corner: {
             x: rtl ? 0 : Math.max(0, w - cornerPx),
-            y: 0,
+            y: fromTop ? Math.max(0, h - cornerPx) : 0,
             width: cornerPx,
             height: cornerPx,
         },
@@ -36,7 +37,7 @@ export class ResizeOverlay extends St.Widget {
         GObject.registerClass(this);
     }
 
-    constructor({ menuActor, rootStack, rootContainer, settings, getWorkArea, isRtl, isBlocked, onBeforeStart, onResizeMotion, onResizeCancelled, onResizeCommitted }) {
+    constructor({ menuActor, rootStack, rootContainer, settings, getWorkArea, getIsTopAnchored, isRtl, isBlocked, onBeforeStart, onResizeMotion, onResizeCancelled, onCommitSize, onResizeCommitted }) {
         super({
             layout_manager: new Clutter.FixedLayout(),
             reactive: false,
@@ -50,11 +51,14 @@ export class ResizeOverlay extends St.Widget {
         this._rootContainer = rootContainer;
         this._settings = settings;
         this._getWorkArea = getWorkArea;
+        this._getIsTopAnchored = getIsTopAnchored || (() => false);
         this._isRtl = Boolean(isRtl);
+        this._openFromTop = Boolean(this._getIsTopAnchored());
         this._isBlocked = isBlocked || (() => false);
         this._onBeforeStart = onBeforeStart || null;
         this._onResizeMotionCb = onResizeMotion || null;
         this._onResizeCancelled = onResizeCancelled || null;
+        this._onCommitSize = onCommitSize || null;
         this._onResizeCommitted = onResizeCommitted || null;
 
         this._session = null;
@@ -83,6 +87,7 @@ export class ResizeOverlay extends St.Widget {
             track_hover: true,
         });
         this._cornerHandle.set_cursor_type(cornerCursor);
+        this._syncHandleCursors();
 
         this.add_child(this._topHandle);
         this.add_child(this._sideHandle);
@@ -103,10 +108,24 @@ export class ResizeOverlay extends St.Widget {
         return Boolean(this._session);
     }
 
+    _syncHandleCursors() {
+        const topCursor = this._openFromTop ? Clutter.CursorType.S_RESIZE : Clutter.CursorType.N_RESIZE;
+        const cornerCursor = this._openFromTop
+            ? (this._isRtl ? Clutter.CursorType.SW_RESIZE : Clutter.CursorType.SE_RESIZE)
+            : (this._isRtl ? Clutter.CursorType.NW_RESIZE : Clutter.CursorType.NE_RESIZE);
+        this._topHandle?.set_cursor_type(topCursor);
+        this._cornerHandle?.set_cursor_type(cornerCursor);
+    }
+
     syncBounds(width, height) {
         const w = Math.max(1, Math.round(Number(width) || 0));
         const h = Math.max(1, Math.round(Number(height) || 0));
-        const bounds = computeResizeHandleBounds(w, h, this._isRtl);
+        const nextTop = this._session ? this._session.openFromTop : Boolean(this._getIsTopAnchored?.());
+        if (nextTop !== this._openFromTop) {
+            this._openFromTop = nextTop;
+            this._syncHandleCursors();
+        }
+        const bounds = computeResizeHandleBounds(w, h, this._isRtl, 6, 14, this._openFromTop);
         this.set_size(w, h);
         this._topHandle.set_position(bounds.top.x, bounds.top.y);
         this._topHandle.set_size(bounds.top.width, bounds.top.height);
@@ -126,8 +145,10 @@ export class ResizeOverlay extends St.Widget {
             const startW = Math.round(w || this._settings.get_int('menu-width'));
             const startH = Math.round(h || this._settings.get_int('menu-height'));
             const workArea = this._getWorkArea?.() || { width: 1920, height: 1040 };
+            const openFromTop = Boolean(this._getIsTopAnchored?.());
             this._session = {
                 edge,
+                openFromTop,
                 startX,
                 startY,
                 startW,
@@ -167,8 +188,10 @@ export class ResizeOverlay extends St.Widget {
             const signedDx = this._isRtl ? -dx : dx;
             s.activeW = Math.round(TileLayout.clampNumber(s.startW + signedDx, minW, maxW));
         }
-        if (s.edge === 'top' || s.edge === 'corner')
-            s.activeH = Math.round(TileLayout.clampNumber(s.startH - dy, minH, maxH));
+        if (s.edge === 'top' || s.edge === 'corner') {
+            const signedDy = s.openFromTop ? dy : -dy;
+            s.activeH = Math.round(TileLayout.clampNumber(s.startH + signedDy, minH, maxH));
+        }
 
         const activeW = s.activeW;
         const activeH = s.activeH;
@@ -188,10 +211,6 @@ export class ResizeOverlay extends St.Widget {
 
         const type = ev.type();
         if (type === Clutter.EventType.KEY_PRESS && ev.get_key_symbol() === Clutter.KEY_Escape) {
-            this._rootStack.set_size(s.startW, s.startH);
-            this._rootContainer.set_size(s.startW, s.startH);
-            this.syncBounds(s.startW, s.startH);
-            this._onResizeMotionCb?.(s.startW, s.startH);
             this.cancel();
             return Clutter.EVENT_STOP;
         }
@@ -205,8 +224,12 @@ export class ResizeOverlay extends St.Widget {
             this._disconnectCapture();
             this._session = null;
             this.syncBounds(finalW, finalH);
-            this._settings.set_int('menu-width', finalW);
-            this._settings.set_int('menu-height', finalH);
+            if (typeof this._onCommitSize === 'function') {
+                this._onCommitSize(finalW, finalH);
+            } else {
+                this._settings.set_int('menu-width', finalW);
+                this._settings.set_int('menu-height', finalH);
+            }
             this._onResizeCommitted?.(finalW, finalH);
             return Clutter.EVENT_STOP;
         }
@@ -215,8 +238,15 @@ export class ResizeOverlay extends St.Widget {
     }
 
     cancel() {
+        const s = this._session;
         this._disconnectCapture();
         this._session = null;
+        if (s) {
+            this._rootStack?.set_size?.(s.startW, s.startH);
+            this._rootContainer?.set_size?.(s.startW, s.startH);
+            this.syncBounds(s.startW, s.startH);
+            this._onResizeMotionCb?.(s.startW, s.startH);
+        }
         this._onResizeCancelled?.();
     }
 
@@ -224,6 +254,7 @@ export class ResizeOverlay extends St.Widget {
         this._onBeforeStart = null;
         this._onResizeMotionCb = null;
         this._onResizeCancelled = null;
+        this._onCommitSize = null;
         this._onResizeCommitted = null;
         this.cancel();
         this._menuActor = null;
@@ -231,6 +262,7 @@ export class ResizeOverlay extends St.Widget {
         this._rootContainer = null;
         this._settings = null;
         this._getWorkArea = null;
+        this._getIsTopAnchored = null;
         super.destroy();
     }
 }
