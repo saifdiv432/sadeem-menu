@@ -1,5 +1,5 @@
 Name:           sadeem-menu
-Version:        %{?pkg_version}%{!?pkg_version:1.0.1}
+Version:        %{?pkg_version}%{!?pkg_version:1.0.2}
 Release:        1
 Summary:        Sadeem Menu — Unified 2D Free-Board & Compact Group Application Menu for GNOME Shell
 License:        GPL-3.0-or-later
@@ -57,6 +57,10 @@ install -D -m 0644 usr/share/glib-2.0/schemas/org.sadeem.menu.gschema.xml \
 %{_datadir}/glib-2.0/schemas/org.sadeem.menu.gschema.xml
 
 %changelog
+* Thu Dec 03 2026 Sadeem OS <saifdiv432@users.noreply.github.com> - 1.0.2-1
+- Allow Shell.ActionMode.POPUP in Super overlay-key binding so pressing Super closes the open menu while keeping lockscreen/system modal blocked
+- Guard Super menu toggle handler against Main.sessionMode?.isLocked and Main.screenShield?.locked
+
 * Wed Dec 02 2026 Sadeem OS <saifdiv432@users.noreply.github.com> - 1.0.1-1
 - Restrict Super overlay-key binding to NORMAL | OVERVIEW, block/unblock all overlay-key handlers, and reset _layeredPackages on disable
 - Guard async .then()/.catch() and idle callbacks in menuUI.js against post-destroy access

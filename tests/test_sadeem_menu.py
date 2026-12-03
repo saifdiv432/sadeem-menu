@@ -1148,9 +1148,11 @@ class TestSadeemMenuTileBoard(unittest.TestCase):
         with open(os.path.join(MENU_DIR, "appData.js"), "r", encoding="utf-8") as f:
             ad_src = f.read()
 
-        # 1. Lockscreen protection, multi-handler overlay-key block/unblock, resetLayeredPackages
+        # 1. Lockscreen protection, POPUP toggle via Super, multi-handler overlay-key block/unblock, resetLayeredPackages
         self.assertNotIn("Shell.ActionMode.ALL", ext_src)
-        self.assertIn("Shell.ActionMode.NORMAL | Shell.ActionMode.OVERVIEW", ext_src)
+        self.assertIn("Shell.ActionMode.NORMAL | Shell.ActionMode.OVERVIEW | Shell.ActionMode.POPUP", ext_src)
+        self.assertIn("Shell.ActionMode.POPUP", ext_src)
+        self.assertIn("Main.sessionMode?.isLocked || Main.screenShield?.locked", ext_src)
         self.assertIn("SignalMatchType.UNBLOCKED", ext_src)
         self.assertIn("_blockedHandlerIds", ext_src)
         self.assertIn("resetLayeredPackages", ctx_src)

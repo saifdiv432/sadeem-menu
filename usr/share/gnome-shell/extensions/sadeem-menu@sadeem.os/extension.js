@@ -13,7 +13,8 @@ import { SadeemPanelButton } from './menuUI.js';
 import { SearchEngine } from './searchEngine.js';
 
 const MUTTER_SCHEMA = 'org.gnome.mutter';
-const ALLOWED_OVERLAY_MODES = Shell.ActionMode.NORMAL | Shell.ActionMode.OVERVIEW;
+const ALLOWED_OVERLAY_MODES =
+    Shell.ActionMode.NORMAL | Shell.ActionMode.OVERVIEW | Shell.ActionMode.POPUP;
 
 class SuperOverlayBinder {
     constructor(onToggleMenu) {
@@ -80,6 +81,10 @@ class SuperOverlayBinder {
 
         Main.wm.allowKeybinding('overlay-key', ALLOWED_OVERLAY_MODES);
         this._overlaySigId = global.display.connect('overlay-key', () => {
+            if (Main.sessionMode?.isLocked || Main.screenShield?.locked) {
+                Main.wm.allowKeybinding('overlay-key', ALLOWED_OVERLAY_MODES);
+                return;
+            }
             this._onToggleMenu();
             Main.wm.allowKeybinding('overlay-key', ALLOWED_OVERLAY_MODES);
         });
@@ -173,7 +178,11 @@ export default class SadeemMenuExtension extends Extension {
         this._appData.refreshSeenAppsAsync().catch(() => {});
 
         // Optional Super key binding (disabled by default in Phase 1 to avoid ArcMenu conflict)
-        this._superBinder = new SuperOverlayBinder(() => this._button?.menu?.toggle());
+        this._superBinder = new SuperOverlayBinder(() => {
+            if (Main.sessionMode?.isLocked || Main.screenShield?.locked)
+                return;
+            this._button?.menu?.toggle();
+        });
         this._syncSuperKeyBinding();
 
         const superSig = this._settings.connect('changed::bind-super-key', () => {
