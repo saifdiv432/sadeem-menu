@@ -135,7 +135,7 @@ export class SadeemPanelButton extends PanelMenu.Button {
                 if (k === 'show-all-apps-sidebar') this._sidebarDirty = true;
                 if (['show-most-used', 'show-recently-installed', 'most-used-count', 'recently-installed-count', 'bottom-section-count'].includes(k)) this._stripKey = '';
                 if (this._suppressResizeSettings || !this.menu.isOpen) return;
-                this._applyGeometry();
+                this._lastOpenGeomKey = ''; this._lastOpenThemeKey = ''; this._layoutDirty = true; this._applyGeometry();
                 this.renderCurrentView();
                 if (this._groupModal.isOpen && (k === 'layout-config' || k === 'auto-categorize' || k === 'disabled-smart-groups')) this._refreshOpenModal();
             }));
@@ -200,7 +200,6 @@ export class SadeemPanelButton extends PanelMenu.Button {
     _getMenuLayout() { return normalizeMenuLayout(this._settings?.get_string('menu-layout')); }
     _canResizeLayout() { const m = this._getMenuLayout(); return m !== 'fullscreen' && m !== 'compact'; }
     _activeSearchHost() { return this._getMenuLayout() === 'board' ? this._boardView : this._layoutView; }
-
     _syncSurfaceOpacity() {
         const raw = this._settings?.get_int('menu-opacity');
         const mode = this._getMenuLayout();
@@ -210,7 +209,6 @@ export class SadeemPanelButton extends PanelMenu.Button {
         const fsCss = mode === 'fullscreen' ? ' border-radius: 0px; border: none; padding: 0px; margin: 0px;' : '';
         if (this.menu?.box) this.menu.box.style = `background-color: rgba(${rgb}, ${alpha});${fsCss}`;
     }
-
     _applyGeometry() {
         const wa = this._getWorkArea(); const mon = this._getMonitorRect();
         const mode = this._getMenuLayout(); const showSidebar = this._settings.get_boolean('show-all-apps-sidebar');
@@ -233,42 +231,39 @@ export class SadeemPanelButton extends PanelMenu.Button {
         this._syncSurfaceOpacity(); this._syncSidebarVisibility();
         if (geom.isFullscreen && this.menu.isOpen) this._syncFullscreenPlacement();
     }
-
     _getRecords() { return this._cachedRecords || (this._cachedRecords = this._appData.getInstalledRecords()); }
-
     markInstalledChanged() {
         if (this._destroyed || !this.menu) return;
         this._cachedRecords = null; this._boardDirty = true; this._sidebarDirty = true; this._stripKey = '';
         if (this.menu.isOpen) this.renderCurrentView();
     }
-
     refreshStripOnly() { if (!this._destroyed && this.menu?.isOpen && this._viewMode === 'home' && this._getMenuLayout() === 'board') this._syncBottomStrip(this._getRecords()); }
 
     _onMenuOpened() {
         if (this._destroyed || !this.menu) return;
+        const mode = this._getMenuLayout();
         if (this._sidebarView.mode !== 'list') { this._sidebarView.resetMode(); this._sidebarDirty = true; }
-        if (this._viewMode === 'search') { this._viewMode = 'home'; this._boardDirty = true; }
-        this._activeSearchText = ''; this._layoutView?.resetTransientState();
-        this._onMenuClosed();
+        if (this._viewMode === 'search') { this._viewMode = 'home'; this._boardDirty = true; this._layoutDirty = true; }
+        this._activeSearchText = ''; this._layoutView?.resetTransientState(); this._onMenuClosed();
         if (this._searchEntry.get_text()) this._searchEntry.set_text('');
-        this._syncTheme(); this._applyGeometry();
-        if (this._getMenuLayout() === 'fullscreen') {
-            if (this._fsIdleId) GLib.source_remove(this._fsIdleId);
-            this._fsIdleId = GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => { this._fsIdleId = null; this._syncFullscreenPlacement(); return GLib.SOURCE_REMOVE; });
-        }
+        const tKey = `${this._settings.get_int('menu-opacity')}|${this._isLightTheme ? 1 : 0}`;
+        if (this._lastOpenThemeKey !== tKey) { this._syncTheme(); this._lastOpenThemeKey = `${this._settings.get_int('menu-opacity')}|${this._isLightTheme ? 1 : 0}`; }
+        const gKey = `${mode}|${this._settings.get_int('menu-width')}|${this._settings.get_int('menu-height')}|${this._settings.get_boolean('show-all-apps-sidebar') ? 1 : 0}`;
+        if (this._lastOpenGeomKey !== gKey) { this._applyGeometry(); this._lastOpenGeomKey = gKey; this._layoutDirty = true; }
+        if (mode === 'fullscreen') { if (this._fsIdleId) GLib.source_remove(this._fsIdleId); this._fsIdleId = GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => { this._fsIdleId = null; this._syncFullscreenPlacement(); return GLib.SOURCE_REMOVE; }); }
         try { this.renderCurrentView(); } catch (err) { console.error('[SadeemMenu] renderCurrentView failed:', err); }
-        this._scheduleIdleFocus(() => (this._getMenuLayout() === 'classic' ? this._layoutView.focusClassicSearch() : this._searchEntry?.grab_key_focus()));
-        this._appData.refreshSeenAppsAsync().then(() => { if (this._destroyed || !this.menu) return; this.refreshStripOnly(); }).catch(() => {});
+        this._scheduleIdleFocus(() => (mode === 'classic' ? this._layoutView.focusClassicSearch() : this._searchEntry?.grab_key_focus()));
+        this._seenRefreshTimerId = GLib.timeout_add(GLib.PRIORITY_DEFAULT_IDLE, 260, () => { this._seenRefreshTimerId = 0; if (!this._destroyed && this.menu?.isOpen) this._appData.refreshSeenAppsAsync().then(() => { if (this._destroyed || !this.menu) return; this.refreshStripOnly(); }).catch(() => {}); return GLib.SOURCE_REMOVE; });
     }
 
     _onMenuClosed() {
-        this._dragManager?.cancel(); this._resizeOverlay?.cancel();
+        if (this._seenRefreshTimerId) { GLib.source_remove(this._seenRefreshTimerId); this._seenRefreshTimerId = 0; } this._dragManager?.cancel(); this._resizeOverlay?.cancel();
         this._contextMenu.close(); this._groupModal.close(); this._hideTooltip();
         this._cancelSearchDebounce(); this._searchEngine.cancelPending(); this._promptBars.hideAll();
     }
 
     refreshContent() {
-        this._boardDirty = true; this._sidebarDirty = true; this._stripKey = '';
+        this._boardDirty = true; this._sidebarDirty = true; this._layoutDirty = true; this._stripKey = ''; this._lastOpenThemeKey = ''; this._lastOpenGeomKey = '';
         if (this.menu.isOpen) this.renderCurrentView();
     }
 
@@ -287,6 +282,8 @@ export class SadeemPanelButton extends PanelMenu.Button {
         if (mode !== 'board') {
             this._syncSidebarVisibility(); this._boardView.visible = false; this._bottomStrip.visible = false; this._layoutView.visible = true;
             if (this._viewMode === 'search') return;
+            if (this._layoutDirty === false && this._lastRenderedLayout === mode) return;
+            this._layoutDirty = false; this._lastRenderedLayout = mode;
             const board = this._appData.getBoardModel(records);
             const loosePinned = board.items.filter(it => it.type === 'app' && it.record).map(it => it.record);
             const fallbackPinned = collectPinnedRecords(board.items);
