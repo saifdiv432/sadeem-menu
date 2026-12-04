@@ -913,33 +913,51 @@
 }
 
 .sadeem-layout-tile {
-    border-radius: 14px;
-    padding: 8px 6px;
-    background-color: rgba(255, 255, 255, 0.03);
-    border: 1px solid transparent;
+    border-radius: 12px;
+    padding: 5px 4px;
+    background-color: transparent;
+    border: none;
+    box-shadow: none;
     transition-duration: 140ms;
 }
 
 .sadeem-surface-light .sadeem-layout-tile {
-    background-color: rgba(0, 0, 0, 0.025);
+    background-color: transparent;
+    border: none;
+    box-shadow: none;
 }
 
 .sadeem-layout-tile:hover,
 .sadeem-layout-tile:focus {
     background-color: rgba(255, 255, 255, 0.11);
-    border: 1px solid rgba(255, 255, 255, 0.14);
+    border: none;
+    box-shadow: none;
 }
 
 .sadeem-surface-light .sadeem-layout-tile:hover,
 .sadeem-surface-light .sadeem-layout-tile:focus {
     background-color: rgba(0, 0, 0, 0.07);
-    border: 1px solid rgba(0, 0, 0, 0.12);
+    border: none;
+    box-shadow: none;
 }
 
 .sadeem-layout-tile-fullscreen {
     border-radius: 18px;
     padding: 12px 8px;
     background-color: transparent;
+    border: none;
+    box-shadow: none;
+}
+
+.sadeem-menu-root-fullscreen {
+    padding: 0px;
+    spacing: 12px;
+}
+
+.sadeem-menu-topbar-fullscreen {
+    padding: 40px 24px 6px 24px;
+    width: 560px;
+    max-width: 560px;
 }
 
 .sadeem-layout-tile-inner {
@@ -1068,4 +1086,8 @@
 
 .sadeem-menu-fullscreen {
     border-radius: 0px;
+    border: none;
+    padding: 0px;
+    margin: 0px;
+    box-shadow: none;
 }

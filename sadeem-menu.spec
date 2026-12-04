@@ -1,5 +1,5 @@
 Name:           sadeem-menu
-Version:        %{?pkg_version}%{!?pkg_version:1.1.0}
+Version:        %{?pkg_version}%{!?pkg_version:1.1.1}
 Release:        1
 Summary:        Sadeem Menu — Unified 2D Free-Board & Compact Group Application Menu for GNOME Shell
 License:        GPL-3.0-or-later
@@ -58,6 +58,12 @@ install -D -m 0644 usr/share/glib-2.0/schemas/org.sadeem.menu.gschema.xml \
 %{_datadir}/glib-2.0/schemas/org.sadeem.menu.gschema.xml
 
 %changelog
+* Fri Dec 04 2026 Sadeem OS <saifdiv432@users.noreply.github.com> - 1.1.1-1
+- Sync All Apps sidebar explicit show/hide state cleanly when returning to board layout and update toggle button on first click
+- Remove permanent boxes/borders around grid icons, compact cell spacing to 6-8 columns, fix fullscreen full-monitor bounds & safe bottom padding
+- Populate Compact pinned apps with ordered installed core apps, GNOME favorite-apps, and most-used when empty
+- Keep Sadeem Store & Sadeem Settings at top level alongside Files/Firefox and exclude/promote them out of the Sadeem smart folder
+
 * Fri Dec 04 2026 Sadeem OS <saifdiv432@users.noreply.github.com> - 1.1.0-1
 - Add 5 switchable menu layouts via menu-layout GSettings key (board, grid, classic, compact, fullscreen) in layoutViews.js with live instant switching and full search/context/RTL support
 - Expand app uninstall detection in contextMenu.js to Distrobox containers, Windows (Bottles/sadeem-windows-exe-handler/X-Sadeem-Windows-App), and user-space ~/.local/share/sadeem-store/apps/ GitHub apps invoking /usr/bin/sadeem-uninstaller <desktop_path>

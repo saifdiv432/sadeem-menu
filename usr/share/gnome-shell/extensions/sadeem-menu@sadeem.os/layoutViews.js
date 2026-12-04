@@ -8,7 +8,7 @@ import St from 'gi://St';
 
 import * as SystemActions from 'resource:///org/gnome/shell/misc/systemActions.js';
 
-import { classifyClassicCategory } from './appData.js';
+import { buildCompactDefaultPinnedApps, classifyClassicCategory } from './appData.js';
 import { bindTooltip } from './bottomStrip.js';
 import * as I18n from './i18n.js';
 import * as TileLayout from './tileLayout.js';
@@ -89,6 +89,8 @@ export function collectPinnedRecords(boardItems) {
 export function computeLayoutGeometry(layoutMode, {
     workAreaWidth = 1916,
     workAreaHeight = 1040,
+    monitorWidth = null,
+    monitorHeight = null,
     showAllAppsSidebar = true,
     desiredWidth = 1140,
     desiredHeight = 680,
@@ -96,13 +98,15 @@ export function computeLayoutGeometry(layoutMode, {
     const mode = layoutMode || 'board';
     const waW = Math.max(360, Math.round(workAreaWidth || 1916));
     const waH = Math.max(360, Math.round(workAreaHeight || 1040));
+    const monW = Math.max(640, Math.round(monitorWidth || waW));
+    const monH = Math.max(480, Math.round(monitorHeight || waH));
 
     if (mode === 'fullscreen') {
         return {
             layoutMode: 'fullscreen',
-            totalWidth: Math.max(600, waW - 2),
-            totalHeight: Math.max(420, waH - 2),
-            boardWidth: Math.max(560, waW - 32),
+            totalWidth: monW,
+            totalHeight: monH,
+            boardWidth: Math.max(560, monW - 48),
             showTopBar: true,
             showSidebarToggle: false,
             showBottomStrip: false,
@@ -357,12 +361,13 @@ export class LayoutViewsContainer extends St.BoxLayout {
         return row;
     }
 
-    _buildIconGridBox(records, { containerW = 860, tileW = 104, tileH = 98, iconSize = 42, gap = 10, large = false } = {}, opts) {
+    _buildIconGridBox(records, { containerW = 860, tileW = 88, tileH = 84, iconSize = 40, gap = 6, large = false, minCols = 2, maxCols = 16 } = {}, opts) {
         const usableW = Math.max(tileW + 16, containerW - (large ? 64 : 24));
-        const cols = Math.max(2, Math.floor((usableW + gap) / (tileW + gap)));
+        const rawCols = Math.floor((usableW + gap) / (tileW + gap));
+        const cols = TileLayout.clampNumber(rawCols, minCols, maxCols);
         const grid = new St.BoxLayout({
             orientation: Clutter.Orientation.VERTICAL,
-            style: `spacing: ${gap}px; padding: ${large ? '12px 24px' : '4px 6px'};`,
+            style: large ? `spacing: ${gap}px; padding: 12px 24px 96px 24px;` : `spacing: ${gap}px; padding: 4px 6px;`,
             x_expand: true,
             x_align: Clutter.ActorAlign.CENTER,
             reactive: true,
@@ -456,17 +461,19 @@ export class LayoutViewsContainer extends St.BoxLayout {
     _renderGrid(records, opts, isFullscreen) {
         const containerW = opts?.containerW || 920;
         const iconLevel = TileLayout.clampNumber(opts?.iconSizeLevel ?? 2, 0, 4);
-        const iconSize = isFullscreen ? (48 + iconLevel * 6) : (36 + iconLevel * 4);
-        const tileW = isFullscreen ? (126 + iconLevel * 10) : (96 + iconLevel * 8);
-        const tileH = isFullscreen ? (116 + iconLevel * 8) : (90 + iconLevel * 8);
+        const iconSize = isFullscreen ? (48 + iconLevel * 6) : (34 + iconLevel * 3);
+        const tileW = isFullscreen ? (126 + iconLevel * 10) : (82 + iconLevel * 6);
+        const tileH = isFullscreen ? (116 + iconLevel * 8) : (78 + iconLevel * 5);
 
         const gridBox = this._buildIconGridBox(records, {
             containerW,
             tileW,
             tileH,
             iconSize,
-            gap: isFullscreen ? 18 : 10,
+            gap: isFullscreen ? 18 : 6,
             large: isFullscreen,
+            minCols: isFullscreen ? 5 : 6,
+            maxCols: isFullscreen ? 10 : 8,
         }, opts);
 
         const scroll = new St.ScrollView({
@@ -569,16 +576,22 @@ export class LayoutViewsContainer extends St.BoxLayout {
             this._compactScrollHost.set_child(listBox);
             return;
         }
-        const pinned = Array.isArray(opts?.pinnedRecords) && opts.pinnedRecords.length > 0
+        const pinned = (Array.isArray(opts?.pinnedRecords) && opts.pinnedRecords.length > 0)
             ? opts.pinnedRecords
-            : records.slice(0, 18);
+            : buildCompactDefaultPinnedApps(records, {
+                favoriteIds: opts?.favoriteIds || [],
+                mostUsedIds: opts?.mostUsedIds || [],
+                maxCount: 18,
+            });
         const grid = this._buildIconGridBox(pinned, {
             containerW,
-            tileW: 98,
-            tileH: 90,
+            tileW: 90,
+            tileH: 84,
             iconSize: 38,
-            gap: 8,
+            gap: 6,
             large: false,
+            minCols: 4,
+            maxCols: 6,
         }, opts);
         this._compactScrollHost.set_child(grid);
     }

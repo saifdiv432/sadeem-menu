@@ -210,11 +210,92 @@ const FALLBACK_BROWSER_IDS = [
     'brave-browser.desktop',
 ];
 
+const TOP_LEVEL_SADEEM_CORE_IDS = new Set([
+    'org.sadeem.store.desktop',
+    'sadeem-store.desktop',
+    'org.sadeem.system.desktop',
+    'sadeem-system.desktop',
+]);
+
+export function isTopLevelSadeemCoreApp(idOrRecord) {
+    const raw = typeof idOrRecord === 'string' ? idOrRecord : (idOrRecord?.id || '');
+    return TOP_LEVEL_SADEEM_CORE_IDS.has(String(raw || '').trim().toLowerCase());
+}
+
 const CORE_DEFAULT_LOOSE_OTHERS = [
+    'org.sadeem.Store.desktop',
+    'sadeem-store.desktop',
+    'org.sadeem.System.desktop',
+    'sadeem-system.desktop',
     'org.gnome.Nautilus.desktop',
     'org.gnome.Software.desktop',
     'org.gnome.TextEditor.desktop',
 ];
+
+export function buildCompactDefaultPinnedApps(records, { favoriteIds = [], mostUsedIds = [], maxCount = 18 } = {}) {
+    const list = Array.isArray(records) ? records : [];
+    if (list.length === 0)
+        return [];
+
+    const byId = new Map();
+    const byLow = new Map();
+    for (const r of list) {
+        if (r?.id) {
+            byId.set(r.id, r);
+            byLow.set(r.id.toLowerCase(), r);
+        }
+    }
+
+    const out = [];
+    const seen = new Set();
+    const limit = TileLayout.clampNumber(Math.round(Number(maxCount) || 18), 1, 32);
+    const tryAdd = (rec) => {
+        if (!rec?.id || seen.has(rec.id) || out.length >= limit)
+            return false;
+        seen.add(rec.id);
+        out.push(rec);
+        return true;
+    };
+    const pickFirst = (candidates) => {
+        for (const cand of candidates) {
+            const rec = byId.get(cand) || byLow.get(String(cand).toLowerCase());
+            if (rec && tryAdd(rec))
+                return true;
+        }
+        return false;
+    };
+
+    // 1. Ordered core defaults actually present on the system
+    pickFirst(['org.sadeem.Store.desktop', 'sadeem-store.desktop']);
+    pickFirst(['sadeem-system.desktop', 'org.sadeem.System.desktop']);
+    pickFirst(['org.gnome.Nautilus.desktop', 'nautilus.desktop']);
+    pickFirst(['org.mozilla.firefox.desktop', 'firefox.desktop', 'org.chromium.Chromium.desktop', 'google-chrome.desktop']);
+    pickFirst(['org.gnome.Ptyxis.desktop', 'org.gnome.Terminal.desktop', 'org.gnome.Console.desktop', 'com.raggesilver.BlackBox.desktop', 'ptyxis.desktop']);
+
+    // 2. GNOME Shell favorites
+    for (const fid of (favoriteIds || [])) {
+        if (out.length >= limit) break;
+        const rec = byId.get(fid) || byLow.get(String(fid).toLowerCase());
+        if (rec) tryAdd(rec);
+    }
+
+    // 3. Most used apps
+    for (const mid of (mostUsedIds || [])) {
+        if (out.length >= limit) break;
+        const rec = byId.get(mid) || byLow.get(String(mid).toLowerCase());
+        if (rec) tryAdd(rec);
+    }
+
+    // 4. Fill remaining slots up to at least 12..18 installed apps so compact view is never sparse or empty
+    const targetFloor = Math.min(limit, 12);
+    if (out.length < targetFloor) {
+        for (const rec of list) {
+            if (out.length >= targetFloor) break;
+            tryAdd(rec);
+        }
+    }
+    return out;
+}
 
 try {
     Gio._promisify(Gio.File.prototype, 'load_contents_async', 'load_contents_finish');
@@ -347,7 +428,7 @@ export function classifySmartGroup(record) {
     const isWindowsShortcut = idLow.startsWith('sadeem-win-');
     const isWindowsHandler = idLow === 'sadeem-windows-exe-handler.desktop';
     if (
-        !isWindowsShortcut && !isWindowsHandler && (
+        !isWindowsShortcut && !isWindowsHandler && !isTopLevelSadeemCoreApp(idLow) && (
             idLow.startsWith('org.sadeem.') ||
             idLow.startsWith('sadeem-') ||
             idLow.includes('rumman') ||
@@ -664,6 +745,31 @@ function materializeBoardConfig(config, records, recordsById, autoCategorize = t
             }
         }
         config.board_initialized = true;
+    }
+
+    // Clean Sadeem Store & Settings out of auto-generated 'sadeem' smart group on saved configs and promote to top-level loose pins
+    const sadeemGrpIdx = config.board_items.findIndex(it => it.type === 'group' && it.id === 'sadeem');
+    if (sadeemGrpIdx >= 0) {
+        const sadeemGrp = config.board_items[sadeemGrpIdx];
+        const extractedCoreIds = [];
+        const keptApps = [];
+        for (const a of (sadeemGrp.apps || [])) {
+            if (isTopLevelSadeemCoreApp(a.id))
+                extractedCoreIds.push(a.id);
+            else
+                keptApps.push(a);
+        }
+        if (extractedCoreIds.length > 0) {
+            sadeemGrp.apps = keptApps;
+            if (keptApps.length === 0)
+                config.board_items.splice(sadeemGrpIdx, 1);
+            for (const cid of extractedCoreIds) {
+                if (recordsById.has(cid) && !excludedGlobal.has(cid) && !config.board_items.some(it => it.type === 'app' && it.id === cid)) {
+                    config.board_items.push({ type: 'app', id: cid });
+                    config.board_items = placeVisibleBoardItemAt(config.board_items, `app:${cid}`, null, null, autoCategorize, disabledSet);
+                }
+            }
+        }
     }
 
     if (autoCategorize) {

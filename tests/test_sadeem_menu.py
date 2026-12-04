@@ -1370,6 +1370,106 @@ class TestSadeemMenuTileBoard(unittest.TestCase):
         self.assertEqual(res.returncode, 0, f"v1.1.0 GJS test failed:\n{res.stderr}\n{res.stdout}")
         self.assertIn("V110_MENU_GJS_OK", res.stdout)
 
+    def test_v111_sidebar_grid_compact_fullscreen_and_store_settings_separation(self):
+        with open(os.path.join(MENU_DIR, "menuUI.js"), "r", encoding="utf-8") as f:
+            ui_src = f.read()
+        with open(os.path.join(MENU_DIR, "layoutViews.js"), "r", encoding="utf-8") as f:
+            lv_src = f.read()
+        with open(os.path.join(MENU_DIR, "stylesheet.css"), "r", encoding="utf-8") as f:
+            css_src = f.read()
+
+        # Sidebar visibility sync + full monitor fullscreen coverage
+        self.assertLess(len(ui_src.splitlines()), 450)
+        self.assertIn("_syncSidebarVisibility", ui_src)
+        self.assertIn("this._sidebar.show()", ui_src)
+        self.assertIn("this._sidebar.hide()", ui_src)
+        self.assertIn("this._sidebar.visible", ui_src)
+        self.assertIn("this._sidebarVisible", ui_src)
+        self.assertIn("_syncFullscreenPlacement", ui_src)
+        self.assertIn("_getMonitorRect", ui_src)
+
+        # Clean borderless grid (6..8 cols), fullscreen 96px safe bottom margin, compact default filler
+        self.assertIn("minCols: isFullscreen ? 5 : 6", lv_src)
+        self.assertIn("maxCols: isFullscreen ? 10 : 8", lv_src)
+        self.assertIn("padding: 12px 24px 96px 24px;", lv_src)
+        self.assertIn("buildCompactDefaultPinnedApps", lv_src)
+        tile_css = css_src.split(".sadeem-layout-tile {", 1)[1].split("}", 1)[0]
+        self.assertIn("background-color: transparent;", tile_css)
+        self.assertIn("border: none;", tile_css)
+        self.assertIn(".sadeem-menu-topbar-fullscreen", css_src)
+
+        # Zero Zorin mentions across all 10 languages
+        script = f"""
+        import * as I18n from 'file://{os.path.join(MENU_DIR, "i18n.js")}';
+        import * as AppData from 'file://{os.path.join(MENU_DIR, "appData.js")}';
+
+        for (const lang of I18n.SUPPORTED_LANGUAGES) {{
+            for (const [k, v] of Object.entries(I18n.STRINGS[lang])) {{
+                if (/zorin/i.test(String(v)))
+                    throw new Error(`Found Zorin string in ${{lang}}.${{k}}: ${{v}}`);
+            }}
+        }}
+
+        // Separation of Sadeem Store & Settings from 'sadeem' smart group
+        const installed = [
+            {{ id: 'org.sadeem.Store.desktop', name: 'متجر سديم', categories: ['System'], exec: 'sadeem-store' }},
+            {{ id: 'org.sadeem.System.desktop', name: 'إعدادات سديم', categories: ['Settings'], exec: 'sadeem-system' }},
+            {{ id: 'org.sadeem.Video.desktop', name: 'Sadeem Video', categories: ['AudioVideo'], exec: 'sadeem-video' }},
+            {{ id: 'org.gnome.Nautilus.desktop', name: 'Files', categories: ['System'], exec: 'nautilus' }},
+            {{ id: 'org.mozilla.firefox.desktop', name: 'Firefox', categories: ['Network'], exec: 'firefox' }},
+            {{ id: 'org.gnome.Ptyxis.desktop', name: 'Terminal', categories: ['System'], exec: 'ptyxis' }},
+            {{ id: 'org.gnome.Calculator.desktop', name: 'Calc', categories: ['Utility'], exec: 'gnome-calculator' }},
+            {{ id: 'org.gnome.TextEditor.desktop', name: 'Editor', categories: ['Utility'], exec: 'gnome-text-editor' }},
+            {{ id: 'org.gimp.GIMP.desktop', name: 'GIMP', categories: ['Graphics'], exec: 'gimp' }},
+            {{ id: 'org.libreoffice.Writer.desktop', name: 'Writer', categories: ['Office'], exec: 'libreoffice --writer' }},
+            {{ id: 'org.telegram.desktop.desktop', name: 'Telegram', categories: ['InstantMessaging'], exec: 'telegram-desktop' }},
+            {{ id: 'org.videolan.VLC.desktop', name: 'VLC', categories: ['AudioVideo'], exec: 'vlc' }},
+            {{ id: 'com.obsproject.Studio.desktop', name: 'OBS', categories: ['AudioVideo'], exec: 'obs' }},
+        ];
+
+        const fresh = AppData.computeTileBoardModel({{ records: installed, layoutJson: '{{}}', autoCategorize: true }});
+        const looseIds = fresh.items.filter(it => it.type === 'app').map(it => it.id);
+        if (!looseIds.includes('org.sadeem.Store.desktop') || !looseIds.includes('org.sadeem.System.desktop'))
+            throw new Error('Store and Settings must appear as top-level loose apps: ' + JSON.stringify(looseIds));
+        const sadeemGrp = fresh.groups.find(g => g.id === 'sadeem');
+        if (!sadeemGrp || sadeemGrp.apps.some(a => AppData.isTopLevelSadeemCoreApp(a.id)))
+            throw new Error('Sadeem smart group must not include Store or Settings: ' + JSON.stringify(sadeemGrp));
+
+        // Legacy saved config that had Store/Settings inside 'sadeem' smart group gets cleaned & promoted
+        const legacySaved = JSON.stringify({{
+            version: 2,
+            board_initialized: true,
+            board_items: [
+                {{ type: 'app', id: 'org.mozilla.firefox.desktop', col: 0, row: 0 }},
+                {{ type: 'group', id: 'sadeem', col: 0, row: 1, cardSize: '2x2', apps: ['org.sadeem.Store.desktop', 'org.sadeem.System.desktop', 'org.sadeem.Video.desktop'] }},
+            ],
+        }});
+        const migrated = AppData.computeTileBoardModel({{ records: installed, layoutJson: legacySaved, autoCategorize: true }});
+        const migLoose = migrated.items.filter(it => it.type === 'app').map(it => it.id);
+        const migSadeem = migrated.groups.find(g => g.id === 'sadeem');
+        if (!migLoose.includes('org.sadeem.Store.desktop') || !migLoose.includes('org.sadeem.System.desktop'))
+            throw new Error('Legacy Store/Settings must be promoted to top-level: ' + JSON.stringify(migLoose));
+        if (!migSadeem || migSadeem.apps.some(a => AppData.isTopLevelSadeemCoreApp(a.id)))
+            throw new Error('Legacy Sadeem smart group still contains Store/Settings');
+
+        // Compact default pinned filler starts with Store, Settings, Files, Firefox, Terminal and reaches >= 12 items
+        const compactPinned = AppData.buildCompactDefaultPinnedApps(installed, {{
+            favoriteIds: ['org.gimp.GIMP.desktop'],
+            mostUsedIds: ['org.videolan.VLC.desktop'],
+            maxCount: 18,
+        }});
+        const compactIds = compactPinned.map(r => r.id);
+        if (compactIds.slice(0, 5).join(',') !== 'org.sadeem.Store.desktop,org.sadeem.System.desktop,org.gnome.Nautilus.desktop,org.mozilla.firefox.desktop,org.gnome.Ptyxis.desktop')
+            throw new Error('Unexpected compact core pin order: ' + JSON.stringify(compactIds.slice(0, 6)));
+        if (compactPinned.length < 12 || compactPinned.length > 18)
+            throw new Error('Compact pinned length out of [12..18]: ' + compactPinned.length);
+
+        print('V111_MENU_ALL_OK');
+        """
+        res = _run_gjs_script(script)
+        self.assertEqual(res.returncode, 0, f"v1.1.1 GJS test failed:\n{res.stderr}\n{res.stdout}")
+        self.assertIn("V111_MENU_ALL_OK", res.stdout)
+
     def test_spec_and_license(self):
         with open(os.path.join(REPO_ROOT, "sadeem-menu.spec"), "r", encoding="utf-8") as f:
             spec = f.read()

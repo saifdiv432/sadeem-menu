@@ -5,6 +5,7 @@ import GObject from 'gi://GObject';
 import Pango from 'gi://Pango';
 import St from 'gi://St';
 
+import { isTopLevelSadeemCoreApp } from './appData.js';
 import { bindTooltip } from './bottomStrip.js';
 import * as I18n from './i18n.js';
 import * as TileLayout from './tileLayout.js';
@@ -237,6 +238,12 @@ export class BoardView extends St.BoxLayout {
         });
 
         for (const r of packed.rects) {
+            if (r.item.type === 'group' && r.item.id === 'sadeem' && Array.isArray(r.item.apps)) {
+                r.item = {
+                    ...r.item,
+                    apps: r.item.apps.filter(entry => !isTopLevelSadeemCoreApp(entry?.id)),
+                };
+            }
             const actor = r.item.type === 'group'
                 ? this._createGroupCard(r.item, r, opts)
                 : this._createLooseAppTile(r.item, cell.w, cell.h, opts);
