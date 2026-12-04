@@ -747,28 +747,47 @@ function materializeBoardConfig(config, records, recordsById, autoCategorize = t
         config.board_initialized = true;
     }
 
-    // Clean Sadeem Store & Settings out of auto-generated 'sadeem' smart group on saved configs and promote to top-level loose pins
+    // Replace removed org.gnome.Software.desktop with Sadeem Store in-place, and keep both Store & Settings on row 0 without displacing existing apps
+    const resolveInstalledId = (cands) => cands.find(id => recordsById.has(id)) || null;
+    const storeId = resolveInstalledId(['org.sadeem.Store.desktop', 'sadeem-store.desktop']);
+    const settingsId = resolveInstalledId(['sadeem-system.desktop', 'org.sadeem.System.desktop']);
+
+    const gnomeSwIdx = config.board_items.findIndex(
+        it => it.type === 'app' && String(it.id || '').toLowerCase() === 'org.gnome.software.desktop'
+    );
+    if (gnomeSwIdx >= 0 && !recordsById.has(config.board_items[gnomeSwIdx].id)) {
+        if (storeId && !excludedGlobal.has(storeId) && !config.board_items.some(it => it.type === 'app' && it.id === storeId)) {
+            config.board_items[gnomeSwIdx].id = storeId;
+        } else {
+            config.board_items.splice(gnomeSwIdx, 1);
+        }
+    }
+
     const sadeemGrpIdx = config.board_items.findIndex(it => it.type === 'group' && it.id === 'sadeem');
     if (sadeemGrpIdx >= 0) {
         const sadeemGrp = config.board_items[sadeemGrpIdx];
-        const extractedCoreIds = [];
-        const keptApps = [];
-        for (const a of (sadeemGrp.apps || [])) {
-            if (isTopLevelSadeemCoreApp(a.id))
-                extractedCoreIds.push(a.id);
-            else
-                keptApps.push(a);
-        }
-        if (extractedCoreIds.length > 0) {
+        const keptApps = (sadeemGrp.apps || []).filter(a => !isTopLevelSadeemCoreApp(a.id));
+        if (keptApps.length !== (sadeemGrp.apps || []).length) {
             sadeemGrp.apps = keptApps;
             if (keptApps.length === 0)
                 config.board_items.splice(sadeemGrpIdx, 1);
-            for (const cid of extractedCoreIds) {
-                if (recordsById.has(cid) && !excludedGlobal.has(cid) && !config.board_items.some(it => it.type === 'app' && it.id === cid)) {
-                    config.board_items.push({ type: 'app', id: cid });
-                    config.board_items = placeVisibleBoardItemAt(config.board_items, `app:${cid}`, null, null, autoCategorize, disabledSet);
-                }
-            }
+        }
+    }
+
+    const firstFreeRow0Col = () => {
+        const used = new Set(
+            config.board_items
+                .filter(it => it.type === 'app' && Number(it.row) === 0 && Number.isInteger(it.col))
+                .map(it => it.col)
+        );
+        let c = 0;
+        while (used.has(c)) c += 1;
+        return c;
+    };
+
+    for (const cid of [storeId, settingsId]) {
+        if (cid && !excludedGlobal.has(cid) && !config.board_items.some(it => it.type === 'app' && it.id === cid)) {
+            config.board_items.push({ type: 'app', id: cid, col: firstFreeRow0Col(), row: 0 });
         }
     }
 
