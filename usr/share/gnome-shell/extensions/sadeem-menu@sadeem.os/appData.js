@@ -7,6 +7,86 @@ import * as TileLayout from './tileLayout.js';
 
 export const QUICK_PINS_GROUP_ID = 'quick_pins';
 export const SMART_GROUP_ORDER = ['sadeem', 'office', 'games', 'social'];
+export const VALID_MENU_LAYOUTS = ['board', 'grid', 'classic', 'compact', 'fullscreen'];
+
+export function normalizeMenuLayout(layout) {
+    const val = String(layout || 'board').trim().toLowerCase();
+    return VALID_MENU_LAYOUTS.includes(val) ? val : 'board';
+}
+
+export function classifyUninstallableDesktop({ cleanId = '', filename = '', content = '', execLine = '', homeDir = '' } = {}) {
+    const idLow = String(cleanId || '').trim().toLowerCase();
+    if (!idLow)
+        return null;
+    // Never uninstall core system or Sadeem OS platform tools
+    const coreExcl = new Set([
+        'org.gnome.settings',
+        'org.gnome.nautilus',
+        'org.gnome.software',
+        'org.gnome.shell.extensions',
+        'org.gnome.ptyxis',
+        'gnome-initial-setup',
+        'rumman',
+        'sadeem-system',
+        'sadeem-store',
+        'sadeem-uninstaller',
+        'sadeem-windows-exe-handler',
+    ]);
+    if (coreExcl.has(idLow))
+        return null;
+
+    const home = String(homeDir || '').replace(/\/+$/, '');
+    const fpath = String(filename || '');
+    const inUserApps = Boolean(home && fpath.startsWith(`${home}/.local/share/applications/`));
+
+    let parsedExec = String(execLine || '');
+    let isWindowsAttr = false;
+    if (content) {
+        for (const raw of String(content).split(/\r?\n/)) {
+            const line = raw.trim();
+            if (!line || line.startsWith('#'))
+                continue;
+            const eq = line.indexOf('=');
+            if (eq <= 0)
+                continue;
+            const k = line.slice(0, eq).trim();
+            const v = line.slice(eq + 1).trim();
+            if (k === 'Exec' && !parsedExec)
+                parsedExec = v;
+            else if (k === 'X-Sadeem-Windows-App' && v.toLowerCase() === 'true')
+                isWindowsAttr = true;
+        }
+    }
+    const combinedExec = `${parsedExec} ${execLine || ''}`.trim();
+
+    if (isWindowsAttr || /sadeem-windows-exe-handler/i.test(combinedExec) || /\bbottles-cli\b/i.test(combinedExec))
+        return 'windows';
+    if (inUserApps && (/distrobox-enter/i.test(combinedExec) || /distrobox\s+enter/i.test(combinedExec)))
+        return 'distrobox';
+    if ((home && combinedExec.includes(`${home}/.local/share/sadeem-store/apps/`)) || combinedExec.includes('.local/share/sadeem-store/apps/'))
+        return 'sadeem-store-user';
+    if (inUserApps)
+        return 'user-desktop';
+    return null;
+}
+
+export function classifyClassicCategory(record) {
+    const idLow = (record?.id || '').toLowerCase();
+    const cats = new Set((record?.categories || []).map(c => String(c).toLowerCase()));
+    if (idLow.startsWith('sadeem-') || idLow.startsWith('org.sadeem.'))
+        return 'sadeem';
+    for (const c of cats) {
+        if (OFFICE_CATEGORIES.has(c)) return 'office';
+        if (GAME_CATEGORIES.has(c)) return 'games';
+        if (SOCIAL_CATEGORIES.has(c)) return 'social';
+        if (c === 'network' || c === 'webbrowser' || c === 'filetransfer') return 'internet';
+        if (c === 'audiovideo' || c === 'audio' || c === 'video' || c === 'music' || c === 'player') return 'media';
+        if (c === 'development' || c === 'ide' || c === 'debugger') return 'development';
+        if (c === 'graphics' || c === 'photography' || c === '2dgraphics' || c === '3dgraphics') return 'graphics';
+        if (c === 'system' || c === 'settings' || c === 'monitor' || c === 'packagemanager') return 'system';
+    }
+    return 'utilities';
+}
 
 export const SMART_GROUP_DEFS = {
     sadeem: { id: 'sadeem', titleKey: 'group_sadeem' },

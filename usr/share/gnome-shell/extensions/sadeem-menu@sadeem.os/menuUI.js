@@ -11,12 +11,14 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 
+import { normalizeMenuLayout } from './appData.js';
 import { BoardView } from './boardView.js';
 import { BottomStripView, MenuPromptBars, MenuTooltipOverlay, bindTooltip, loadSadeemPanelGicon } from './bottomStrip.js';
 import { ContextMenuOverlay, buildBackgroundMenuItems, buildGroupAppMenuItems, buildGroupCardMenuItems, buildLooseAppMenuItems, buildSidebarAppMenuItems, launchUninstaller, queryLayeredPackagesAsync } from './contextMenu.js';
 import { DragManager, applyBoardDrop } from './dragManager.js';
 import { GroupModalOverlay } from './groupModal.js';
 import * as I18n from './i18n.js';
+import { LayoutViewsContainer, collectPinnedRecords, computeLayoutGeometry } from './layoutViews.js';
 import { ResizeOverlay } from './resizeManager.js';
 import { SidebarView } from './sidebarView.js';
 import * as TileLayout from './tileLayout.js';
@@ -38,19 +40,11 @@ export class SadeemPanelButton extends PanelMenu.Button {
         this._onOpenExtensionPrefs = onOpenExtensionPrefs;
         this._viewMode = 'home';
         this._isLightTheme = null;
-        this._searchDebounceId = null;
-        this._focusIdleId = null;
-        this._boardDirty = true;
-        this._sidebarDirty = true;
-        this._stripKey = '';
-        this._cachedRecords = null;
-        this._lastShowSidebar = null;
+        this._searchDebounceId = null; this._focusIdleId = null; this._boardDirty = true; this._sidebarDirty = true;
+        this._stripKey = ''; this._cachedRecords = null; this._lastShowSidebar = null; this._activeSearchText = '';
         this._appliedMenuW = 0; this._appliedMenuH = 0; this._suppressResizeSettings = false;
-        this._currentMenuW = 1140;
-        this._currentMenuH = 680;
-        this._currentBoardW = 0;
-        this._settingSignals = [];
-        this._ifaceSignals = [];
+        this._currentMenuW = 1140; this._currentMenuH = 680; this._currentBoardW = 0;
+        this._settingSignals = []; this._ifaceSignals = [];
         try { this._prevDisabledSmart = new Set(this._settings.get_strv('disabled-smart-groups') || []); } catch (_e) { this._prevDisabledSmart = new Set(); }
         queryLayeredPackagesAsync();
 
@@ -79,7 +73,7 @@ export class SadeemPanelButton extends PanelMenu.Button {
         this._rootContainer = new St.BoxLayout({ orientation: Clutter.Orientation.VERTICAL, style_class: 'sadeem-menu-root', x_expand: true, y_expand: true });
         this._rootContainer.set_text_direction(textDir);
 
-        const topBar = new St.BoxLayout({ orientation: Clutter.Orientation.HORIZONTAL, style_class: 'sadeem-menu-topbar', x_expand: true });
+        this._topBar = new St.BoxLayout({ orientation: Clutter.Orientation.HORIZONTAL, style_class: 'sadeem-menu-topbar', x_expand: true });
         const sidebarIcon = new St.Icon({ icon_name: 'open-menu-symbolic', icon_size: 16, reactive: false });
         this._sidebarToggleBtn = new St.Button({ style_class: 'sadeem-menu-icon-btn', can_focus: true, reactive: true, child: sidebarIcon });
         this._sidebarToggleBtn.accessible_name = I18n.t('toggle_sidebar_tooltip');
@@ -93,9 +87,9 @@ export class SadeemPanelButton extends PanelMenu.Button {
         this._searchEntry.connect('secondary-icon-clicked', () => { this._searchEntry.set_text(''); this._searchEntry.grab_key_focus(); });
         this._searchEntry.get_clutter_text().connect('text-changed', () => this._onSearchChanged());
         this._searchEntry.get_clutter_text().connect('activate', () => this._activateSearchSelection());
-        topBar.add_child(this._sidebarToggleBtn);
-        topBar.add_child(this._searchEntry);
-        this._rootContainer.add_child(topBar);
+        this._topBar.add_child(this._sidebarToggleBtn);
+        this._topBar.add_child(this._searchEntry);
+        this._rootContainer.add_child(this._topBar);
 
         this._promptBars = new MenuPromptBars({ onCreateGroup: name => this._appData.createGroup(name), onConfirmAction: act => this._runConfirmedAction(act) });
         this._rootContainer.add_child(this._promptBars);
@@ -103,14 +97,16 @@ export class SadeemPanelButton extends PanelMenu.Button {
         this._mainBody = new St.BoxLayout({ orientation: Clutter.Orientation.HORIZONTAL, style_class: 'sadeem-menu-main-body', style: 'min-width: 0px; min-height: 0px;', x_expand: true, y_expand: true });
         this._sidebarView = new SidebarView();
         this._boardView = new BoardView();
+        this._layoutView = new LayoutViewsContainer();
         this._mainBody.add_child(this._sidebarView);
         this._mainBody.add_child(this._boardView);
+        this._mainBody.add_child(this._layoutView);
         this._rootContainer.add_child(this._mainBody);
 
         this._bottomStrip = new BottomStripView({ onNewGroup: () => this._openNewGroupBar(), onOpenSettings: () => { this.menu.close(); this._onOpenExtensionPrefs?.(); }, onPowerAction: () => this.menu.close(), onShowTooltip: (a, t) => this._showTooltip(a, t), onHideTooltip: target => this._hideTooltip(target) });
         this._rootContainer.add_child(this._bottomStrip);
 
-        this._resizeOverlay = new ResizeOverlay({ menuActor: this.menu.actor, rootStack: this._menuRootStack, rootContainer: this._rootContainer, settings: this._settings, getWorkArea: () => this._getWorkArea(), getIsTopAnchored: () => (this.menu?._boxPointer?._arrowSide ?? this.menu?._arrowSide) === St.Side.TOP, isRtl: this._isRtl, isBlocked: () => this._groupModal.isOpen || this._contextMenu.isOpen || this._dragManager?.isDragging, onBeforeStart: () => { this._hideTooltip(); this._contextMenu.close(); this._boardView?.beginResizeAnchor(); }, onResizeMotion: (w, h) => { this._appliedMenuW = w; this._appliedMenuH = h; this._boardView?.syncResizeAnchor(); }, onResizeCancelled: () => { this._boardView?.endResizeAnchor(); }, onCommitSize: (w, h) => this._commitResizedDimensions(w, h), onResizeCommitted: () => { this._boardView?.endResizeAnchor(); this._applyGeometry(); this.renderCurrentView(); } });
+        this._resizeOverlay = new ResizeOverlay({ menuActor: this.menu.actor, rootStack: this._menuRootStack, rootContainer: this._rootContainer, settings: this._settings, getWorkArea: () => this._getWorkArea(), getIsTopAnchored: () => (this.menu?._boxPointer?._arrowSide ?? this.menu?._arrowSide) === St.Side.TOP, isRtl: this._isRtl, isBlocked: () => this._groupModal.isOpen || this._contextMenu.isOpen || this._dragManager?.isDragging || !this._canResizeLayout(), onBeforeStart: () => { this._hideTooltip(); this._contextMenu.close(); this._boardView?.beginResizeAnchor(); }, onResizeMotion: (w, h) => { this._appliedMenuW = w; this._appliedMenuH = h; this._boardView?.syncResizeAnchor(); }, onResizeCancelled: () => { this._boardView?.endResizeAnchor(); }, onCommitSize: (w, h) => this._commitResizedDimensions(w, h), onResizeCommitted: () => { this._boardView?.endResizeAnchor(); this._applyGeometry(); this.renderCurrentView(); } });
         this._groupModal = new GroupModalOverlay();
         this._dragOverlayLayer = new St.Widget({ layout_manager: new Clutter.FixedLayout(), reactive: false, x_expand: true, y_expand: true });
         this._dragManager = new DragManager({ menuActor: this.menu.actor, rootStack: this._menuRootStack, overlayLayer: this._dragOverlayLayer, isResizing: () => this._resizeOverlay.isResizing, onBeforeStart: p => { this._hideTooltip(); this._contextMenu.close(); if (p.kind === 'group-modal-app') this._groupModal.close(); }, onDrop: (drag, res) => applyBoardDrop(this._appData, this._getRecords(), drag, res) });
@@ -118,7 +114,7 @@ export class SadeemPanelButton extends PanelMenu.Button {
         this._tooltipLayer = new MenuTooltipOverlay();
         for (const layer of [this._rootContainer, this._resizeOverlay, this._groupModal, this._dragOverlayLayer, this._tooltipLayer, this._contextMenu])
             this._menuRootStack.add_child(layer);
-        const syncResizeVis = () => { if (this._resizeOverlay) this._resizeOverlay.visible = !this._groupModal.visible && !this._contextMenu.visible; };
+        const syncResizeVis = () => { if (this._resizeOverlay) this._resizeOverlay.visible = this._canResizeLayout() && !this._groupModal.visible && !this._contextMenu.visible; };
         this._groupModal.connect('notify::visible', syncResizeVis);
         this._contextMenu.connect('notify::visible', syncResizeVis);
 
@@ -130,10 +126,11 @@ export class SadeemPanelButton extends PanelMenu.Button {
     _connectSignals() {
         this._openStateSigId = this.menu.connect('open-state-changed', (_m, isOpen) => (isOpen ? this._onMenuOpened() : this._onMenuClosed()));
         this._keyPressSigId = this.menu.actor.connect('key-press-event', (_a, ev) => this._onMenuKeyPress(ev));
-        for (const k of ['icon-size-level', 'show-all-apps-sidebar', 'show-most-used', 'show-recently-installed', 'most-used-count', 'recently-installed-count', 'bottom-section-count', 'auto-categorize', 'disabled-smart-groups', 'layout-config', 'menu-width', 'menu-height']) {
+        for (const k of ['menu-layout', 'icon-size-level', 'show-all-apps-sidebar', 'show-most-used', 'show-recently-installed', 'most-used-count', 'recently-installed-count', 'bottom-section-count', 'auto-categorize', 'disabled-smart-groups', 'layout-config', 'menu-width', 'menu-height']) {
             this._settingSignals.push(this._settings.connect(`changed::${k}`, () => {
                 if (k === 'disabled-smart-groups') this._syncRestoredSmartGroups();
-                if (['icon-size-level', 'auto-categorize', 'disabled-smart-groups', 'layout-config', 'show-all-apps-sidebar'].includes(k)) this._boardDirty = true;
+                if (k === 'menu-layout') { this._viewMode = 'home'; this._activeSearchText = ''; this._layoutView?.resetTransientState(); }
+                if (['menu-layout', 'icon-size-level', 'auto-categorize', 'disabled-smart-groups', 'layout-config', 'show-all-apps-sidebar'].includes(k)) this._boardDirty = true;
                 if (k === 'show-all-apps-sidebar') this._sidebarDirty = true;
                 if (['show-most-used', 'show-recently-installed', 'most-used-count', 'recently-installed-count', 'bottom-section-count'].includes(k)) this._stripKey = '';
                 if (this._suppressResizeSettings || !this.menu.isOpen) return;
@@ -157,28 +154,9 @@ export class SadeemPanelButton extends PanelMenu.Button {
         finally { this._suppressResizeSettings = false; }
     }
 
-    _syncRestoredSmartGroups() {
-        let curr = [];
-        try { curr = this._settings.get_strv('disabled-smart-groups') || []; } catch (_e) {}
-        const currSet = new Set(curr);
-        for (const id of this._prevDisabledSmart) { if (!currSet.has(id)) this._appData.restoreSmartGroup(id, this._cachedRecords); }
-        this._prevDisabledSmart = currSet;
-    }
-
-    _syncSurfaceOpacity() {
-        const raw = this._settings?.get_int('menu-opacity');
-        const alpha = (TileLayout.clampNumber(Number.isFinite(raw) ? raw : 96, 10, 100) / 100).toFixed(2);
-        const rgb = this._isLightTheme ? '248, 248, 250' : '28, 28, 32';
-        if (this.menu?.box) this.menu.box.style = `background-color: rgba(${rgb}, ${alpha});`;
-    }
-
     _syncTheme() {
         let isLight = false;
-        try {
-            const scheme = (this._ifaceSettings?.get_string('color-scheme') || '').toLowerCase();
-            const gtk = (this._ifaceSettings?.get_string('gtk-theme') || '').toLowerCase();
-            isLight = scheme === 'prefer-light' || (scheme !== 'prefer-dark' && Boolean(gtk) && !gtk.includes('dark'));
-        } catch (_e) {}
+        try { const s = (this._ifaceSettings?.get_string('color-scheme') || '').toLowerCase(); const g = (this._ifaceSettings?.get_string('gtk-theme') || '').toLowerCase(); isLight = s === 'prefer-light' || (s !== 'prefer-dark' && Boolean(g) && !g.includes('dark')); } catch (_e) {}
         if (this._isLightTheme !== isLight) {
             this._isLightTheme = isLight;
             this.menu.actor[isLight ? 'add_style_class_name' : 'remove_style_class_name']('sadeem-surface-light');
@@ -188,29 +166,49 @@ export class SadeemPanelButton extends PanelMenu.Button {
     }
 
     _getWorkArea() {
-        try {
-            const mon = Main.layoutManager.findMonitorForActor(this);
-            const wa = Main.layoutManager.getWorkAreaForMonitor(mon ? mon.index : Main.layoutManager.primaryIndex);
-            if (wa?.width > 0 && wa?.height > 0) return wa;
-        } catch (_e) {}
+        try { const mon = Main.layoutManager.findMonitorForActor(this); const wa = Main.layoutManager.getWorkAreaForMonitor(mon ? mon.index : Main.layoutManager.primaryIndex); if (wa?.width > 0 && wa?.height > 0) return wa; } catch (_e) {}
         return { x: 0, y: 0, width: 1920, height: 1040 };
+    }
+
+    _syncRestoredSmartGroups() {
+        let curr = []; try { curr = this._settings.get_strv('disabled-smart-groups') || []; } catch (_e) {}
+        const currSet = new Set(curr);
+        for (const id of this._prevDisabledSmart) { if (!currSet.has(id)) this._appData.restoreSmartGroup(id, this._cachedRecords); }
+        this._prevDisabledSmart = currSet;
+    }
+
+    _getMenuLayout() { return normalizeMenuLayout(this._settings?.get_string('menu-layout')); }
+    _canResizeLayout() { const m = this._getMenuLayout(); return m !== 'fullscreen' && m !== 'compact'; }
+    _activeSearchHost() { return this._getMenuLayout() === 'board' ? this._boardView : this._layoutView; }
+
+    _syncSurfaceOpacity() {
+        const raw = this._settings?.get_int('menu-opacity');
+        const mode = this._getMenuLayout();
+        const effRaw = mode === 'fullscreen' ? Math.min(raw || 96, 86) : (raw || 96);
+        const alpha = (TileLayout.clampNumber(Number.isFinite(effRaw) ? effRaw : 96, 10, 100) / 100).toFixed(2);
+        const rgb = this._isLightTheme ? '248, 248, 250' : '28, 28, 32';
+        if (this.menu?.box) this.menu.box.style = `background-color: rgba(${rgb}, ${alpha});`;
     }
 
     _applyGeometry() {
         const wa = this._getWorkArea();
+        const mode = this._getMenuLayout();
         const showSidebar = this._settings.get_boolean('show-all-apps-sidebar');
-        const geom = TileLayout.computeMenuGeometry({ workAreaWidth: Math.max(360, wa.width - 4), workAreaHeight: Math.max(360, wa.height), showAllAppsSidebar: showSidebar, desiredWidth: this._settings.get_int('menu-width'), desiredHeight: this._settings.get_int('menu-height') });
+        const geom = computeLayoutGeometry(mode, { workAreaWidth: Math.max(360, wa.width - 4), workAreaHeight: Math.max(360, wa.height), showAllAppsSidebar: showSidebar, desiredWidth: this._settings.get_int('menu-width'), desiredHeight: this._settings.get_int('menu-height') });
         if (geom.boardWidth !== this._currentBoardW) this._boardDirty = true;
-        this._currentMenuW = geom.totalWidth;
-        this._currentMenuH = geom.totalHeight;
-        this._currentBoardW = geom.boardWidth;
+        this._currentMenuW = geom.totalWidth; this._currentMenuH = geom.totalHeight; this._currentBoardW = geom.boardWidth;
         if (geom.totalWidth !== this._appliedMenuW || geom.totalHeight !== this._appliedMenuH) {
-            this._appliedMenuW = geom.totalWidth;
-            this._appliedMenuH = geom.totalHeight;
+            this._appliedMenuW = geom.totalWidth; this._appliedMenuH = geom.totalHeight;
             this._menuRootStack.set_size(geom.totalWidth, geom.totalHeight);
             this._rootContainer.set_size(geom.totalWidth, geom.totalHeight);
         }
+        this._topBar.visible = geom.showTopBar;
+        this._sidebarToggleBtn.visible = geom.showSidebarToggle;
+        this.menu.actor[geom.isFullscreen ? 'add_style_class_name' : 'remove_style_class_name']('sadeem-menu-fullscreen');
+        if (this.menu._boxPointer) this.menu._boxPointer.style = geom.isFullscreen ? '-arrow-base: 0px; -arrow-rise: 0px; -boxpointer-gap: 0px; -arrow-border-radius: 0px;' : '-arrow-base: 0px; -arrow-rise: 0px; -boxpointer-gap: 6px; -arrow-border-radius: 20px;';
+        this._resizeOverlay.visible = geom.resizable && !this._groupModal.visible && !this._contextMenu.visible;
         this._resizeOverlay.syncBounds(geom.totalWidth, geom.totalHeight);
+        this._syncSurfaceOpacity();
         if (showSidebar !== this._lastShowSidebar) {
             this._lastShowSidebar = showSidebar;
             this._mainBody[showSidebar ? 'remove_style_class_name' : 'add_style_class_name']('sadeem-menu-main-body-no-sidebar');
@@ -226,18 +224,18 @@ export class SadeemPanelButton extends PanelMenu.Button {
         if (this.menu.isOpen) this.renderCurrentView();
     }
 
-    refreshStripOnly() { if (!this._destroyed && this.menu?.isOpen && this._viewMode === 'home') this._syncBottomStrip(this._getRecords()); }
+    refreshStripOnly() { if (!this._destroyed && this.menu?.isOpen && this._viewMode === 'home' && this._getMenuLayout() === 'board') this._syncBottomStrip(this._getRecords()); }
 
     _onMenuOpened() {
         if (this._destroyed || !this.menu) return;
         if (this._sidebarView.mode !== 'list') { this._sidebarView.resetMode(); this._sidebarDirty = true; }
         if (this._viewMode === 'search') { this._viewMode = 'home'; this._boardDirty = true; }
+        this._activeSearchText = ''; this._layoutView?.resetTransientState();
         this._onMenuClosed();
         if (this._searchEntry.get_text()) this._searchEntry.set_text('');
-        this._syncTheme();
-        this._applyGeometry();
+        this._syncTheme(); this._applyGeometry();
         try { this.renderCurrentView(); } catch (err) { console.error('[SadeemMenu] renderCurrentView failed:', err); }
-        this._scheduleIdleFocus(() => this._searchEntry?.grab_key_focus());
+        this._scheduleIdleFocus(() => (this._getMenuLayout() === 'classic' ? this._layoutView.focusClassicSearch() : this._searchEntry?.grab_key_focus()));
         this._appData.refreshSeenAppsAsync().then(() => { if (this._destroyed || !this.menu) return; this.refreshStripOnly(); }).catch(() => {});
     }
 
@@ -264,27 +262,37 @@ export class SadeemPanelButton extends PanelMenu.Button {
 
     renderCurrentView() {
         const records = this._getRecords();
+        const mode = this._getMenuLayout();
+        if (mode !== 'board') {
+            this._sidebarView.visible = false; this._boardView.visible = false; this._bottomStrip.visible = false; this._layoutView.visible = true;
+            if (this._viewMode === 'search') return;
+            const board = this._appData.getBoardModel(records);
+            this._layoutView.renderLayout(mode, records, {
+                containerW: this._currentMenuW, containerH: this._currentMenuH, iconSizeLevel: this._settings.get_int('icon-size-level'),
+                isRtl: this._isRtl, showPowerButtons: this._settings.get_boolean('show-power-buttons'), pinnedRecords: collectPinnedRecords(board.items),
+                onLaunchApp: (r, d) => this._launchApp(r, d), onAppContext: (r, sx, sy) => this._openSidebarAppCtx(r, sx, sy, records),
+                onOpenSettings: () => { this.menu.close(); this._onOpenExtensionPrefs?.(); }, onPowerAction: () => this.menu.close(),
+                onRequestClose: () => this.menu.close(BoxPointer.PopupAnimation.NONE), onActivateSearch: () => this._activateSearchSelection(),
+                onClassicSearchChanged: txt => this._onSearchChanged(txt), onShowTooltip: (a, t) => this._showTooltip(a, t), onHideTooltip: t => this._hideTooltip(t),
+            });
+            return;
+        }
+        this._layoutView.visible = false; this._boardView.visible = true; this._bottomStrip.visible = true;
         if (this._sidebarDirty) {
             this._sidebarView.render(records, { show: this._settings.get_boolean('show-all-apps-sidebar'), isRtl: this._isRtl, onLaunchApp: (r, d) => this._launchApp(r, d), onAppContext: (r, sx, sy) => this._openSidebarAppCtx(r, sx, sy, records), dragManager: this._dragManager });
             this._sidebarDirty = false;
         }
         if (this._viewMode === 'search') { this._bottomStrip.setStripVisible(false); return; }
         if (this._boardDirty) {
-            const board = this._appData.getBoardModel(records);
-            const base = this._baseAppCtxOpts(board.allGroups);
+            const board = this._appData.getBoardModel(records); const base = this._baseAppCtxOpts(board.allGroups);
             this._boardView.renderHome(board.items, {
-                boardWidth: this._currentBoardW,
-                iconSizeLevel: this._settings.get_int('icon-size-level'),
-                isRtl: this._isRtl,
-                dragManager: this._dragManager,
+                boardWidth: this._currentBoardW, iconSizeLevel: this._settings.get_int('icon-size-level'), isRtl: this._isRtl, dragManager: this._dragManager,
                 onLaunchApp: (r, d) => this._launchApp(r, d),
                 onLooseAppContext: (r, sx, sy) => this._openCtx(sx, sy, buildLooseAppMenuItems(r, { ...base, onAddToGroup: (gid, id) => this._appData.addAppToGroup({ targetGroupId: gid, appId: id, removeLoose: true }, records), onRemoveLoose: id => this._appData.removeLooseApp(id, records) })),
-                onGroupAppContext: (g, r, sx, sy) => this._openGroupAppCtx(g, r, sx, sy, records),
-                onOpenGroupModal: grp => this._openGroupModal(grp, false),
+                onGroupAppContext: (g, r, sx, sy) => this._openGroupAppCtx(g, r, sx, sy, records), onOpenGroupModal: grp => this._openGroupModal(grp, false),
                 onGroupCardContext: (grp, sx, sy) => this._openCtx(sx, sy, buildGroupCardMenuItems(grp, { onResize: (gid, sz) => this._appData.setGroupCardSize(gid, sz, records), onOpen: g => this._openGroupModal(g, false), onRename: g => this._openGroupModal(g, true), onDelete: (g, label) => this._promptBars.openConfirm({ kind: 'delete_group', group: g, message: I18n.t('confirm_delete_group', { name: label }), btnText: I18n.t('btn_delete') }) })),
                 onBackgroundContext: (sx, sy) => this._openCtx(sx, sy, buildBackgroundMenuItems({ onNewGroup: () => this._openNewGroupBar(), onToggleSidebar: () => this._settings.set_boolean('show-all-apps-sidebar', !this._settings.get_boolean('show-all-apps-sidebar')), onReset: () => this._promptBars.openConfirm({ kind: 'reset_layout', message: I18n.t('confirm_reset_layout'), btnText: I18n.t('btn_reset') }), onSettings: () => { this.menu.close(BoxPointer.PopupAnimation.NONE); this._onOpenExtensionPrefs?.(); } })),
-                onShowTooltip: (a, t) => this._showTooltip(a, t),
-                onHideTooltip: target => this._hideTooltip(target),
+                onShowTooltip: (a, t) => this._showTooltip(a, t), onHideTooltip: target => this._hideTooltip(target),
             });
             this._boardDirty = false;
         }
@@ -331,26 +339,19 @@ export class SadeemPanelButton extends PanelMenu.Button {
         if (this._searchDebounceId) { GLib.source_remove(this._searchDebounceId); this._searchDebounceId = null; }
     }
 
-    _onSearchChanged() {
-        const text = this._searchEntry.get_text() || '';
+    _onSearchChanged(overrideText = null) {
+        const text = typeof overrideText === 'string' ? overrideText : (this._searchEntry.get_text() || '');
         const trimmed = text.trim();
+        this._activeSearchText = trimmed;
         this._clearSearchIcon.visible = text.length > 0;
         this._searchEntry[text.length > 0 ? 'add_style_class_name' : 'remove_style_class_name']('sadeem-search-active');
-        this._cancelSearchDebounce();
-        this._searchEngine.cancelPending();
-        if (!trimmed) {
-            if (this._viewMode === 'search') { this._viewMode = 'home'; this.renderCurrentView(); }
-            return;
-        }
-        this._viewMode = 'search';
-        this._boardDirty = true;
-        this._groupModal.close();
-        this._bottomStrip.setStripVisible(false);
-        const records = this._getRecords();
+        this._cancelSearchDebounce(); this._searchEngine.cancelPending();
+        if (!trimmed) { if (this._viewMode === 'search') { this._viewMode = 'home'; this.renderCurrentView(); } return; }
+        this._viewMode = 'search'; this._boardDirty = true; this._groupModal.close(); this._bottomStrip.setStripVisible(false);
+        const records = this._getRecords(); const host = this._activeSearchHost();
         const appResults = this._searchEngine.searchApps(records, trimmed, 14);
-        const renderFn = (files, pending) => this._boardView.renderSearch(appResults, files, pending, {
-            onLaunchApp: (r, d) => this._launchApp(r, d),
-            onAppContext: (r, sx, sy) => this._openSidebarAppCtx(r, sx, sy, records),
+        const renderFn = (files, pending) => host.renderSearch(appResults, files, pending, {
+            onLaunchApp: (r, d) => this._launchApp(r, d), onAppContext: (r, sx, sy) => this._openSidebarAppCtx(r, sx, sy, records),
             onActivateFile: fRes => { this.menu.close(BoxPointer.PopupAnimation.NONE); this._searchEngine.activateFileResult(fRes, trimmed, global.create_app_launch_context(global.get_current_time(), -1)); },
         });
         renderFn([], true);
@@ -359,17 +360,17 @@ export class SadeemPanelButton extends PanelMenu.Button {
             if (this._destroyed || !this.menu || !this._searchEngine) return GLib.SOURCE_REMOVE;
             this._searchEngine.searchFilesAsync(trimmed, 6).then(files => {
                 if (this._destroyed || !this.menu) return;
-                if (this._viewMode === 'search' && this.menu.isOpen && (this._searchEntry?.get_text() || '').trim() === trimmed) renderFn(files, false);
+                if (this._viewMode === 'search' && this.menu.isOpen && this._activeSearchText === trimmed) renderFn(files, false);
             }).catch(() => { if (!this._destroyed && this.menu && this._viewMode === 'search' && this.menu.isOpen) renderFn([], false); });
             return GLib.SOURCE_REMOVE;
         });
     }
 
     _activateSearchSelection() {
-        const sel = this._boardView.getSelectedSearchItem();
+        const sel = this._activeSearchHost().getSelectedSearchItem();
         if (!sel) return;
         if (sel.type === 'app') this._launchApp(sel.record, false);
-        else if (sel.type === 'file') { this.menu.close(BoxPointer.PopupAnimation.NONE); this._searchEngine.activateFileResult(sel.fileResult, this._searchEntry.get_text() || '', global.create_app_launch_context(global.get_current_time(), -1)); }
+        else if (sel.type === 'file') { this.menu.close(BoxPointer.PopupAnimation.NONE); this._searchEngine.activateFileResult(sel.fileResult, this._activeSearchText || '', global.create_app_launch_context(global.get_current_time(), -1)); }
     }
 
     _onMenuKeyPress(ev) {
@@ -380,11 +381,14 @@ export class SadeemPanelButton extends PanelMenu.Button {
             if (this._sidebarView.mode === 'jump') { this._sidebarView.resetMode(); this._sidebarDirty = true; this.renderCurrentView(); return Clutter.EVENT_STOP; }
             if (this._promptBars.hideAll()) return Clutter.EVENT_STOP;
             if (this._searchEntry.get_text()) { this._searchEntry.set_text(''); return Clutter.EVENT_STOP; }
+            if (this._activeSearchText) { this._layoutView.setClassicSearchText(''); this._onSearchChanged(''); return Clutter.EVENT_STOP; }
+            if (this._getMenuLayout() === 'fullscreen') { this.menu.close(BoxPointer.PopupAnimation.NONE); return Clutter.EVENT_STOP; }
             return Clutter.EVENT_PROPAGATE;
         }
         if (this._viewMode === 'search') {
-            if (sym === Clutter.KEY_Down && this._boardView.moveSearchSelection(1)) return Clutter.EVENT_STOP;
-            if (sym === Clutter.KEY_Up && this._boardView.moveSearchSelection(-1)) return Clutter.EVENT_STOP;
+            const host = this._activeSearchHost();
+            if (sym === Clutter.KEY_Down && host.moveSearchSelection(1)) return Clutter.EVENT_STOP;
+            if (sym === Clutter.KEY_Up && host.moveSearchSelection(-1)) return Clutter.EVENT_STOP;
             if (sym === Clutter.KEY_Return || sym === Clutter.KEY_KP_Enter) { this._activateSearchSelection(); return Clutter.EVENT_STOP; }
         }
         return Clutter.EVENT_PROPAGATE;
@@ -409,15 +413,12 @@ export class SadeemPanelButton extends PanelMenu.Button {
     _openNewGroupBar() { this._promptBars.openNewGroup(); this._scheduleIdleFocus(() => this._promptBars.focusNewGroupEntry()); }
     _showTooltip(actor, text) { this._tooltipLayer.showForActor(actor, text, this._menuRootStack, this._currentMenuW); }
     _hideTooltip(target = null) { this._tooltipLayer?.hideTooltip(target); }
-
     _scheduleIdleFocus(fn) {
         if (this._focusIdleId) GLib.source_remove(this._focusIdleId);
         this._focusIdleId = GLib.idle_add(GLib.PRIORITY_DEFAULT, () => { this._focusIdleId = null; if (!this._destroyed && this.menu) fn(); return GLib.SOURCE_REMOVE; });
     }
-
     _launchApp(rec, useDiscrete = false, forceNewWindow = false) {
-        this._hideTooltip();
-        this.menu.close(BoxPointer.PopupAnimation.NONE);
+        this._hideTooltip(); this.menu.close(BoxPointer.PopupAnimation.NONE);
         try {
             const now = global.get_current_time();
             if (useDiscrete && rec.shellApp) rec.shellApp.launch(now, -1, Shell.AppLaunchGpu.DISCRETE);

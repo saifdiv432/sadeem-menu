@@ -905,3 +905,167 @@
     background-color: rgba(122, 28, 51, 0.24);
     border: 1px solid rgba(196, 82, 110, 0.48);
 }
+
+/* ---------------- v1.1.0: Switchable Layouts (Grid, Classic, Compact, Fullscreen) ---------------- */
+.sadeem-menu-layout-host {
+    min-width: 0px;
+    min-height: 0px;
+}
+
+.sadeem-layout-tile {
+    border-radius: 14px;
+    padding: 8px 6px;
+    background-color: rgba(255, 255, 255, 0.03);
+    border: 1px solid transparent;
+    transition-duration: 140ms;
+}
+
+.sadeem-surface-light .sadeem-layout-tile {
+    background-color: rgba(0, 0, 0, 0.025);
+}
+
+.sadeem-layout-tile:hover,
+.sadeem-layout-tile:focus {
+    background-color: rgba(255, 255, 255, 0.11);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.sadeem-surface-light .sadeem-layout-tile:hover,
+.sadeem-surface-light .sadeem-layout-tile:focus {
+    background-color: rgba(0, 0, 0, 0.07);
+    border: 1px solid rgba(0, 0, 0, 0.12);
+}
+
+.sadeem-layout-tile-fullscreen {
+    border-radius: 18px;
+    padding: 12px 8px;
+    background-color: transparent;
+}
+
+.sadeem-layout-tile-inner {
+    spacing: 6px;
+}
+
+.sadeem-layout-tile-large {
+    spacing: 9px;
+}
+
+.sadeem-layout-tile-label {
+    font-size: 9pt;
+    font-weight: 500;
+    text-align: center;
+}
+
+.sadeem-layout-tile-label-lg {
+    font-size: 10pt;
+    font-weight: 600;
+}
+
+.sadeem-layout-list-row,
+.sadeem-layout-place-btn {
+    border-radius: 10px;
+    padding: 6px 10px;
+    border: 1px solid transparent;
+    background-color: transparent;
+    transition-duration: 120ms;
+}
+
+.sadeem-layout-list-row:hover,
+.sadeem-layout-list-row:focus,
+.sadeem-layout-place-btn:hover,
+.sadeem-layout-place-btn:focus {
+    background-color: rgba(255, 255, 255, 0.09);
+    border: 1px solid rgba(255, 255, 255, 0.10);
+}
+
+.sadeem-surface-light .sadeem-layout-list-row:hover,
+.sadeem-surface-light .sadeem-layout-list-row:focus,
+.sadeem-surface-light .sadeem-layout-place-btn:hover,
+.sadeem-surface-light .sadeem-layout-place-btn:focus {
+    background-color: rgba(0, 0, 0, 0.06);
+    border: 1px solid rgba(0, 0, 0, 0.08);
+}
+
+.sadeem-layout-list-inner {
+    spacing: 10px;
+}
+
+.sadeem-layout-list-label {
+    font-size: 9.5pt;
+    font-weight: 500;
+}
+
+.sadeem-layout-compact-header {
+    padding: 2px 6px 4px 6px;
+    spacing: 8px;
+}
+
+.sadeem-layout-section-heading {
+    font-size: 10.5pt;
+    font-weight: 700;
+}
+
+.sadeem-layout-toggle-pill,
+.sadeem-layout-cat-pill {
+    border-radius: 999px;
+    padding: 5px 12px;
+    font-size: 8.8pt;
+    font-weight: 600;
+    background-color: rgba(255, 255, 255, 0.07);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.sadeem-surface-light .sadeem-layout-toggle-pill,
+.sadeem-surface-light .sadeem-layout-cat-pill {
+    background-color: rgba(0, 0, 0, 0.05);
+    border: 1px solid rgba(0, 0, 0, 0.08);
+}
+
+.sadeem-layout-toggle-pill:hover,
+.sadeem-layout-cat-pill:hover,
+.sadeem-layout-cat-pill-active {
+    background-color: rgba(255, 255, 255, 0.16);
+    border: 1px solid rgba(255, 255, 255, 0.22);
+}
+
+.sadeem-surface-light .sadeem-layout-toggle-pill:hover,
+.sadeem-surface-light .sadeem-layout-cat-pill:hover,
+.sadeem-surface-light .sadeem-layout-cat-pill-active {
+    background-color: rgba(0, 0, 0, 0.12);
+    border: 1px solid rgba(0, 0, 0, 0.18);
+}
+
+.sadeem-layout-classic-places-col {
+    border-radius: 14px;
+    padding: 10px;
+    background-color: rgba(255, 255, 255, 0.04);
+    border: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.sadeem-surface-light .sadeem-layout-classic-places-col {
+    background-color: rgba(0, 0, 0, 0.035);
+    border: 1px solid rgba(0, 0, 0, 0.06);
+}
+
+.sadeem-layout-classic-user-card {
+    padding: 6px 8px 10px 8px;
+}
+
+.sadeem-layout-user-name {
+    font-size: 10pt;
+    font-weight: 700;
+}
+
+.sadeem-layout-classic-sep {
+    height: 1px;
+    margin: 4px 6px;
+    background-color: rgba(255, 255, 255, 0.10);
+}
+
+.sadeem-surface-light .sadeem-layout-classic-sep {
+    background-color: rgba(0, 0, 0, 0.10);
+}
+
+.sadeem-menu-fullscreen {
+    border-radius: 0px;
+}

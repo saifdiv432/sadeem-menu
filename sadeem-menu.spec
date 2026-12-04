@@ -1,5 +1,5 @@
 Name:           sadeem-menu
-Version:        %{?pkg_version}%{!?pkg_version:1.0.2}
+Version:        %{?pkg_version}%{!?pkg_version:1.1.0}
 Release:        1
 Summary:        Sadeem Menu — Unified 2D Free-Board & Compact Group Application Menu for GNOME Shell
 License:        GPL-3.0-or-later
@@ -34,6 +34,7 @@ for f in \
   extension.js \
   groupModal.js \
   i18n.js \
+  layoutViews.js \
   menuUI.js \
   metadata.json \
   resizeManager.js \
@@ -57,6 +58,10 @@ install -D -m 0644 usr/share/glib-2.0/schemas/org.sadeem.menu.gschema.xml \
 %{_datadir}/glib-2.0/schemas/org.sadeem.menu.gschema.xml
 
 %changelog
+* Fri Dec 04 2026 Sadeem OS <saifdiv432@users.noreply.github.com> - 1.1.0-1
+- Add 5 switchable menu layouts via menu-layout GSettings key (board, grid, classic, compact, fullscreen) in layoutViews.js with live instant switching and full search/context/RTL support
+- Expand app uninstall detection in contextMenu.js to Distrobox containers, Windows (Bottles/sadeem-windows-exe-handler/X-Sadeem-Windows-App), and user-space ~/.local/share/sadeem-store/apps/ GitHub apps invoking /usr/bin/sadeem-uninstaller <desktop_path>
+
 * Thu Dec 03 2026 Sadeem OS <saifdiv432@users.noreply.github.com> - 1.0.2-1
 - Allow Shell.ActionMode.POPUP in Super overlay-key binding so pressing Super closes the open menu while keeping lockscreen/system modal blocked
 - Guard Super menu toggle handler against Main.sessionMode?.isLocked and Main.screenShield?.locked

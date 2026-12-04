@@ -8,6 +8,7 @@ import St from 'gi://St';
 
 import * as AppFavorites from 'resource:///org/gnome/shell/ui/appFavorites.js';
 
+import { classifyUninstallableDesktop } from './appData.js';
 import * as I18n from './i18n.js';
 import * as TileLayout from './tileLayout.js';
 
@@ -53,8 +54,48 @@ export function queryLayeredPackagesAsync() {
 
 export function isCoreExcluded(cleanId) {
     if (!cleanId) return true;
+    const low = cleanId.toLowerCase();
+    // Never treat sadeem-win-* desktop shortcuts as protected OS components
+    if (low.startsWith('sadeem-win-')) return false;
     if (cleanId.startsWith('org.sadeem.') || cleanId.startsWith('sadeem-')) return true;
-    return CORE_CRITICAL_EXCLUSIONS.has(cleanId) || CORE_CRITICAL_EXCLUSIONS.has(cleanId.toLowerCase());
+    return CORE_CRITICAL_EXCLUSIONS.has(cleanId) || CORE_CRITICAL_EXCLUSIONS.has(low);
+}
+
+export function resolveDesktopPath(rec) {
+    const appId = rec?.id || '';
+    const cleanId = appId.endsWith('.desktop') ? appId.slice(0, -8) : appId;
+    const home = GLib.get_home_dir();
+    const candidates = [];
+    if (rec?.filename)
+        candidates.push(rec.filename);
+    try {
+        const aiFilename = rec?.appInfo?.get_filename?.();
+        if (aiFilename)
+            candidates.push(aiFilename);
+    } catch (_e) {}
+    if (cleanId) {
+        candidates.push(
+            `${home}/.local/share/applications/${cleanId}.desktop`,
+            `${home}/.local/share/flatpak/exports/share/applications/${cleanId}.desktop`,
+            `/var/lib/flatpak/exports/share/applications/${cleanId}.desktop`,
+        );
+    }
+    for (const p of candidates) {
+        if (p && GLib.file_test(p, GLib.FileTest.EXISTS))
+            return p;
+    }
+    return '';
+}
+
+function readDesktopFileText(desktopPath) {
+    if (!desktopPath || !GLib.file_test(desktopPath, GLib.FileTest.EXISTS))
+        return '';
+    try {
+        const [ok, bytes] = GLib.file_get_contents(desktopPath);
+        if (ok && bytes)
+            return new TextDecoder('utf-8').decode(bytes);
+    } catch (_e) {}
+    return '';
 }
 
 export function canUninstallApp(rec) {
@@ -62,9 +103,28 @@ export function canUninstallApp(rec) {
     if (!appId) return false;
     try {
         const cleanId = appId.endsWith('.desktop') ? appId.slice(0, -8) : appId;
+        const home = GLib.get_home_dir();
+        const desktopPath = resolveDesktopPath(rec);
+        const content = readDesktopFileText(desktopPath);
+        let cmdLine = '';
+        try {
+            cmdLine = rec?.appInfo?.get_commandline?.() || rec?.exec || '';
+        } catch (_e) {
+            cmdLine = rec?.exec || '';
+        }
+
+        const kind = classifyUninstallableDesktop({
+            cleanId,
+            filename: desktopPath || rec?.filename || '',
+            content,
+            execLine: cmdLine,
+            homeDir: home,
+        });
+        if (kind)
+            return true;
+
         if (isCoreExcluded(cleanId)) return false;
 
-        const home = GLib.get_home_dir();
         if (
             GLib.file_test(`/var/lib/flatpak/app/${cleanId}`, GLib.FileTest.IS_DIR) ||
             GLib.file_test(`${home}/.local/share/flatpak/app/${cleanId}`, GLib.FileTest.IS_DIR) ||
@@ -86,14 +146,15 @@ export function canUninstallApp(rec) {
 }
 
 export function launchUninstaller(rec) {
-    const target = rec?.id || rec?.filename;
+    const desktopPath = resolveDesktopPath(rec);
+    const target = desktopPath || rec?.id || rec?.filename;
     if (!target)
         return false;
     try {
-        GLib.spawn_command_line_async(`sadeem-uninstaller ${GLib.shell_quote(target)}`);
+        GLib.spawn_command_line_async(`/usr/bin/sadeem-uninstaller ${GLib.shell_quote(target)}`);
         return true;
     } catch (err) {
-        console.error(`[SadeemMenu] Failed launching sadeem-uninstaller for ${target}: ${err}`);
+        console.error(`[SadeemMenu] Failed launching /usr/bin/sadeem-uninstaller for ${target}: ${err}`);
         return false;
     }
 }

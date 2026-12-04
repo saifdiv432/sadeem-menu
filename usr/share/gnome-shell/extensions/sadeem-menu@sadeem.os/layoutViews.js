@@ -1,0 +1,894 @@
+// layoutViews.js - 4 additional switchable Sadeem Menu layouts (grid, classic, compact, fullscreen) + shared geometry
+import Clutter from 'gi://Clutter';
+import Gio from 'gi://Gio';
+import GLib from 'gi://GLib';
+import GObject from 'gi://GObject';
+import Pango from 'gi://Pango';
+import St from 'gi://St';
+
+import * as SystemActions from 'resource:///org/gnome/shell/misc/systemActions.js';
+
+import { classifyClassicCategory } from './appData.js';
+import { bindTooltip } from './bottomStrip.js';
+import * as I18n from './i18n.js';
+import * as TileLayout from './tileLayout.js';
+
+function getAppGicon(appRecord) {
+    try {
+        const icon = appRecord?.appInfo?.get_icon?.();
+        if (icon)
+            return icon;
+    } catch (_e) {}
+    return Gio.Icon.new_for_string('application-x-executable');
+}
+
+function getCurrentUserDisplayName() {
+    try {
+        const real = GLib.get_real_name?.();
+        if (real && real !== 'Unknown' && real.trim())
+            return real.trim();
+        return GLib.get_user_name?.() || 'User';
+    } catch (_e) {
+        return 'User';
+    }
+}
+
+function getUserPlaces() {
+    const home = GLib.get_home_dir();
+    const resolveDir = (dirEnum, fallbackSub) => {
+        try {
+            const p = GLib.get_user_special_dir(dirEnum);
+            if (p && GLib.file_test(p, GLib.FileTest.IS_DIR))
+                return p;
+        } catch (_e) {}
+        return `${home}/${fallbackSub}`;
+    };
+    return [
+        { key: 'folder_home', icon: 'user-home-symbolic', path: home },
+        { key: 'folder_documents', icon: 'folder-documents-symbolic', path: resolveDir(GLib.UserDirectory.DIRECTORY_DOCUMENTS, 'Documents') },
+        { key: 'folder_downloads', icon: 'folder-download-symbolic', path: resolveDir(GLib.UserDirectory.DIRECTORY_DOWNLOAD, 'Downloads') },
+        { key: 'folder_pictures', icon: 'folder-pictures-symbolic', path: resolveDir(GLib.UserDirectory.DIRECTORY_PICTURES, 'Pictures') },
+        { key: 'folder_music', icon: 'folder-music-symbolic', path: resolveDir(GLib.UserDirectory.DIRECTORY_MUSIC, 'Music') },
+        { key: 'folder_videos', icon: 'folder-videos-symbolic', path: resolveDir(GLib.UserDirectory.DIRECTORY_VIDEOS, 'Videos') },
+    ];
+}
+
+function openFolderPath(path) {
+    if (!path) return;
+    try {
+        const uri = GLib.filename_to_uri(path, null);
+        Gio.AppInfo.launch_default_for_uri(uri, null);
+    } catch (_e) {}
+}
+
+function spawnCommandSafe(cmd) {
+    try {
+        if (GLib.find_program_in_path(cmd)) {
+            GLib.spawn_command_line_async(cmd);
+            return true;
+        }
+    } catch (_e) {}
+    return false;
+}
+
+export function collectPinnedRecords(boardItems) {
+    const seen = new Set();
+    const out = [];
+    for (const item of (boardItems || [])) {
+        const list = item.type === 'app' ? [item.record] : (item.apps || []);
+        for (const r of list) {
+            if (r && !seen.has(r.id)) {
+                seen.add(r.id);
+                out.push(r);
+            }
+        }
+    }
+    return out;
+}
+
+export function computeLayoutGeometry(layoutMode, {
+    workAreaWidth = 1916,
+    workAreaHeight = 1040,
+    showAllAppsSidebar = true,
+    desiredWidth = 1140,
+    desiredHeight = 680,
+} = {}) {
+    const mode = layoutMode || 'board';
+    const waW = Math.max(360, Math.round(workAreaWidth || 1916));
+    const waH = Math.max(360, Math.round(workAreaHeight || 1040));
+
+    if (mode === 'fullscreen') {
+        return {
+            layoutMode: 'fullscreen',
+            totalWidth: Math.max(600, waW - 2),
+            totalHeight: Math.max(420, waH - 2),
+            boardWidth: Math.max(560, waW - 32),
+            showTopBar: true,
+            showSidebarToggle: false,
+            showBottomStrip: false,
+            resizable: false,
+            isFullscreen: true,
+        };
+    }
+    if (mode === 'compact') {
+        const totalWidth = TileLayout.clampNumber(Math.min(desiredWidth || 680, 720), 460, Math.max(460, waW - 8));
+        const totalHeight = TileLayout.clampNumber(Math.min(desiredHeight || 580, 620), 420, Math.max(420, waH - 8));
+        return {
+            layoutMode: 'compact',
+            totalWidth,
+            totalHeight,
+            boardWidth: totalWidth - 28,
+            showTopBar: true,
+            showSidebarToggle: false,
+            showBottomStrip: false,
+            resizable: false,
+            isFullscreen: false,
+        };
+    }
+    if (mode === 'classic') {
+        const totalWidth = TileLayout.clampNumber(Math.min(desiredWidth || 780, 920), 540, Math.max(540, waW - 4));
+        const totalHeight = TileLayout.clampNumber(desiredHeight || 620, 440, Math.max(440, waH - 4));
+        return {
+            layoutMode: 'classic',
+            totalWidth,
+            totalHeight,
+            boardWidth: totalWidth - 28,
+            showTopBar: false,
+            showSidebarToggle: false,
+            showBottomStrip: false,
+            resizable: true,
+            isFullscreen: false,
+        };
+    }
+    if (mode === 'grid') {
+        const totalWidth = TileLayout.clampNumber(desiredWidth || 980, 480, Math.max(480, waW - 4));
+        const totalHeight = TileLayout.clampNumber(desiredHeight || 640, 400, Math.max(400, waH - 4));
+        return {
+            layoutMode: 'grid',
+            totalWidth,
+            totalHeight,
+            boardWidth: totalWidth - 28,
+            showTopBar: true,
+            showSidebarToggle: false,
+            showBottomStrip: false,
+            resizable: true,
+            isFullscreen: false,
+        };
+    }
+
+    const baseGeom = TileLayout.computeMenuGeometry({
+        workAreaWidth: waW,
+        workAreaHeight: waH,
+        showAllAppsSidebar,
+        desiredWidth,
+        desiredHeight,
+    });
+    return {
+        ...baseGeom,
+        layoutMode: 'board',
+        showTopBar: true,
+        showSidebarToggle: true,
+        showBottomStrip: true,
+        resizable: true,
+        isFullscreen: false,
+    };
+}
+
+export class LayoutViewsContainer extends St.BoxLayout {
+    static {
+        GObject.registerClass(this);
+    }
+
+    constructor() {
+        super({
+            orientation: Clutter.Orientation.VERTICAL,
+            style_class: 'sadeem-menu-layout-host',
+            style: 'min-width: 0px; min-height: 0px; spacing: 8px;',
+            x_expand: true,
+            y_expand: true,
+            reactive: true,
+        });
+        this.clip_to_allocation = true;
+
+        this._layoutMode = 'board';
+        this._isRtl = false;
+        this._compactAllApps = false;
+        this._classicCategory = 'all';
+        this._classicSearchEntry = null;
+        this._classicClearIcon = null;
+        this._searchListHost = null;
+        this._searchResults = [];
+        this._searchButtons = [];
+        this._selectedSearchIndex = -1;
+        this._lastOpts = null;
+        this._lastRecords = [];
+        this._suppressClassicSearchSig = false;
+    }
+
+    resetTransientState() {
+        this._compactAllApps = false;
+        this._classicCategory = 'all';
+        if (this._classicSearchEntry?.get_text()) {
+            this._suppressClassicSearchSig = true;
+            try { this._classicSearchEntry.set_text(''); } finally { this._suppressClassicSearchSig = false; }
+        }
+        if (this._classicClearIcon)
+            this._classicClearIcon.visible = false;
+    }
+
+    setClassicSearchText(text) {
+        if (!this._classicSearchEntry) return;
+        this._suppressClassicSearchSig = true;
+        try { this._classicSearchEntry.set_text(text || ''); } finally { this._suppressClassicSearchSig = false; }
+        if (this._classicClearIcon)
+            this._classicClearIcon.visible = Boolean(text && text.length > 0);
+    }
+
+    focusClassicSearch() {
+        this._classicSearchEntry?.grab_key_focus?.();
+    }
+
+    renderLayout(layoutMode, records, opts) {
+        this._layoutMode = layoutMode || 'grid';
+        this._isRtl = Boolean(opts?.isRtl);
+        this._lastOpts = opts;
+        this._lastRecords = Array.isArray(records) ? records : [];
+        this._searchResults = [];
+        this._searchButtons = [];
+        this._selectedSearchIndex = -1;
+        this._searchListHost = null;
+        this.destroy_all_children();
+
+        const dir = this._isRtl ? Clutter.TextDirection.RTL : Clutter.TextDirection.LTR;
+        this.set_text_direction(dir);
+
+        const sorted = this._lastRecords.slice().sort((a, b) => a.name.localeCompare(b.name));
+        if (this._layoutMode === 'grid')
+            this._renderGrid(sorted, opts, false);
+        else if (this._layoutMode === 'fullscreen')
+            this._renderGrid(sorted, opts, true);
+        else if (this._layoutMode === 'compact')
+            this._renderCompact(sorted, opts);
+        else if (this._layoutMode === 'classic')
+            this._renderClassic(sorted, opts);
+    }
+
+    _makeAppTileButton(rec, { tileW = 104, tileH = 98, iconSize = 42, large = false } = {}, opts) {
+        const box = new St.BoxLayout({
+            orientation: Clutter.Orientation.VERTICAL,
+            style_class: large ? 'sadeem-layout-tile-inner sadeem-layout-tile-large' : 'sadeem-layout-tile-inner',
+            x_expand: true,
+            y_expand: true,
+            x_align: Clutter.ActorAlign.CENTER,
+            y_align: Clutter.ActorAlign.CENTER,
+            reactive: false,
+        });
+        const icon = new St.Icon({
+            gicon: getAppGicon(rec),
+            icon_size: iconSize,
+            x_align: Clutter.ActorAlign.CENTER,
+            y_align: Clutter.ActorAlign.CENTER,
+            reactive: false,
+        });
+        const lbl = new St.Label({
+            text: rec.name,
+            style_class: large ? 'sadeem-layout-tile-label sadeem-layout-tile-label-lg' : 'sadeem-layout-tile-label',
+            x_expand: true,
+            x_align: Clutter.ActorAlign.CENTER,
+            reactive: false,
+        });
+        lbl.clutter_text.ellipsize = Pango.EllipsizeMode.END;
+        lbl.clutter_text.single_line_mode = true;
+        box.add_child(icon);
+        box.add_child(lbl);
+
+        const btn = new St.Button({
+            style_class: large ? 'sadeem-layout-tile sadeem-layout-tile-fullscreen' : 'sadeem-layout-tile',
+            button_mask: St.ButtonMask.PRIMARY,
+            style: `width: ${tileW}px; min-width: ${tileW}px; height: ${tileH}px;`,
+            can_focus: true,
+            reactive: true,
+            track_hover: true,
+            child: box,
+        });
+        btn.accessible_name = rec.name;
+        btn.connect('clicked', () => {
+            opts?.onHideTooltip?.(btn);
+            opts?.onLaunchApp?.(rec, false);
+        });
+        btn.connect('button-press-event', (_b, ev) => {
+            opts?.onHideTooltip?.(btn);
+            if (ev.get_button() === Clutter.BUTTON_SECONDARY && opts?.onAppContext) {
+                const [sx, sy] = ev.get_coords();
+                opts.onAppContext(rec, sx, sy);
+                return Clutter.EVENT_STOP;
+            }
+            return Clutter.EVENT_PROPAGATE;
+        });
+        bindTooltip(btn, rec.name, opts?.onShowTooltip, opts?.onHideTooltip);
+        return btn;
+    }
+
+    _makeAppListRow(rec, opts, iconSize = 26) {
+        const inner = new St.BoxLayout({
+            orientation: Clutter.Orientation.HORIZONTAL,
+            style_class: 'sadeem-layout-list-inner',
+            x_expand: true,
+            y_align: Clutter.ActorAlign.CENTER,
+            reactive: false,
+        });
+        inner.add_child(new St.Icon({
+            gicon: getAppGicon(rec),
+            icon_size: iconSize,
+            y_align: Clutter.ActorAlign.CENTER,
+            reactive: false,
+        }));
+        const lbl = new St.Label({
+            text: rec.name,
+            style_class: 'sadeem-layout-list-label',
+            x_expand: true,
+            y_align: Clutter.ActorAlign.CENTER,
+            reactive: false,
+        });
+        lbl.clutter_text.ellipsize = Pango.EllipsizeMode.END;
+        lbl.clutter_text.single_line_mode = true;
+        inner.add_child(lbl);
+
+        const row = new St.Button({
+            style_class: 'sadeem-layout-list-row',
+            button_mask: St.ButtonMask.PRIMARY,
+            can_focus: true,
+            reactive: true,
+            track_hover: true,
+            x_expand: true,
+            x_align: Clutter.ActorAlign.FILL,
+            child: inner,
+        });
+        row.accessible_name = rec.name;
+        row.connect('clicked', () => opts?.onLaunchApp?.(rec, false));
+        row.connect('button-press-event', (_b, ev) => {
+            if (ev.get_button() === Clutter.BUTTON_SECONDARY && opts?.onAppContext) {
+                const [sx, sy] = ev.get_coords();
+                opts.onAppContext(rec, sx, sy);
+                return Clutter.EVENT_STOP;
+            }
+            return Clutter.EVENT_PROPAGATE;
+        });
+        return row;
+    }
+
+    _buildIconGridBox(records, { containerW = 860, tileW = 104, tileH = 98, iconSize = 42, gap = 10, large = false } = {}, opts) {
+        const usableW = Math.max(tileW + 16, containerW - (large ? 64 : 24));
+        const cols = Math.max(2, Math.floor((usableW + gap) / (tileW + gap)));
+        const grid = new St.BoxLayout({
+            orientation: Clutter.Orientation.VERTICAL,
+            style: `spacing: ${gap}px; padding: ${large ? '12px 24px' : '4px 6px'};`,
+            x_expand: true,
+            x_align: Clutter.ActorAlign.CENTER,
+            reactive: true,
+        });
+        if (large && opts?.onRequestClose) {
+            grid.connect('button-press-event', (a, ev) => {
+                if (ev.get_source?.() === a && ev.get_button() === Clutter.BUTTON_PRIMARY) {
+                    opts.onRequestClose();
+                    return Clutter.EVENT_STOP;
+                }
+                return Clutter.EVENT_PROPAGATE;
+            });
+        }
+        const dir = this._isRtl ? Clutter.TextDirection.RTL : Clutter.TextDirection.LTR;
+        for (let i = 0; i < records.length; i += cols) {
+            const row = new St.BoxLayout({
+                orientation: Clutter.Orientation.HORIZONTAL,
+                style: `spacing: ${gap}px;`,
+                x_expand: false,
+                x_align: Clutter.ActorAlign.START,
+                reactive: false,
+            });
+            row.set_text_direction(dir);
+            for (const rec of records.slice(i, i + cols))
+                row.add_child(this._makeAppTileButton(rec, { tileW, tileH, iconSize, large }, opts));
+            grid.add_child(row);
+        }
+        return grid;
+    }
+
+    _buildCleanFooter(opts, { includeUser = false, includeSettings = true } = {}) {
+        const footer = new St.BoxLayout({
+            orientation: Clutter.Orientation.HORIZONTAL,
+            style_class: 'sadeem-menu-footer sadeem-layout-footer',
+            x_expand: true,
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+
+        if (includeUser) {
+            const userBox = new St.BoxLayout({
+                orientation: Clutter.Orientation.HORIZONTAL,
+                style_class: 'sadeem-layout-user-chip',
+                style: 'spacing: 8px;',
+                y_align: Clutter.ActorAlign.CENTER,
+            });
+            userBox.add_child(new St.Icon({ icon_name: 'avatar-default-symbolic', icon_size: 20, y_align: Clutter.ActorAlign.CENTER, reactive: false }));
+            userBox.add_child(new St.Label({ text: getCurrentUserDisplayName(), style_class: 'sadeem-layout-user-name', y_align: Clutter.ActorAlign.CENTER, reactive: false }));
+            footer.add_child(userBox);
+        }
+
+        if (includeSettings) {
+            const sBox = new St.BoxLayout({ orientation: Clutter.Orientation.HORIZONTAL, style: 'spacing: 6px;', reactive: false });
+            sBox.add_child(new St.Icon({ icon_name: 'emblem-system-symbolic', icon_size: 15, y_align: Clutter.ActorAlign.CENTER, reactive: false }));
+            sBox.add_child(new St.Label({ text: I18n.t('ctx_menu_settings'), y_align: Clutter.ActorAlign.CENTER, reactive: false }));
+            const sBtn = new St.Button({ style_class: 'sadeem-menu-footer-btn', can_focus: true, reactive: true, child: sBox });
+            sBtn.connect('clicked', () => opts?.onOpenSettings?.());
+            footer.add_child(sBtn);
+        }
+
+        footer.add_child(new St.Widget({ x_expand: true }));
+
+        if (opts?.showPowerButtons || includeUser) {
+            const powerBox = new St.BoxLayout({ orientation: Clutter.Orientation.HORIZONTAL, style_class: 'sadeem-menu-power-box' });
+            const sysActions = SystemActions.getDefault();
+            for (const d of [
+                { icon: 'system-lock-screen-symbolic', labelKey: 'power_lock', fn: () => sysActions.activateLockScreen() },
+                { icon: 'system-reboot-symbolic', labelKey: 'power_restart', fn: () => sysActions.activateRestart() },
+                { icon: 'system-shutdown-symbolic', labelKey: 'power_shutdown', fn: () => sysActions.activatePowerOff() },
+            ]) {
+                const pIcon = new St.Icon({ icon_name: d.icon, icon_size: 16, reactive: false });
+                const btn = new St.Button({
+                    style_class: 'sadeem-menu-power-btn',
+                    can_focus: true,
+                    reactive: true,
+                    child: pIcon,
+                });
+                btn.accessible_name = I18n.t(d.labelKey);
+                btn.connect('clicked', () => {
+                    opts?.onHideTooltip?.(btn);
+                    opts?.onPowerAction?.();
+                    d.fn();
+                });
+                bindTooltip(btn, I18n.t(d.labelKey), opts?.onShowTooltip, opts?.onHideTooltip);
+                powerBox.add_child(btn);
+            }
+            footer.add_child(powerBox);
+        }
+        return footer;
+    }
+
+    _renderGrid(records, opts, isFullscreen) {
+        const containerW = opts?.containerW || 920;
+        const iconLevel = TileLayout.clampNumber(opts?.iconSizeLevel ?? 2, 0, 4);
+        const iconSize = isFullscreen ? (48 + iconLevel * 6) : (36 + iconLevel * 4);
+        const tileW = isFullscreen ? (126 + iconLevel * 10) : (96 + iconLevel * 8);
+        const tileH = isFullscreen ? (116 + iconLevel * 8) : (90 + iconLevel * 8);
+
+        const gridBox = this._buildIconGridBox(records, {
+            containerW,
+            tileW,
+            tileH,
+            iconSize,
+            gap: isFullscreen ? 18 : 10,
+            large: isFullscreen,
+        }, opts);
+
+        const scroll = new St.ScrollView({
+            style_class: 'sadeem-layout-grid-scroll',
+            style: 'min-width: 0px; min-height: 0px;',
+            overlay_scrollbars: true,
+            hscrollbar_policy: St.PolicyType.NEVER,
+            vscrollbar_policy: St.PolicyType.AUTOMATIC,
+            enable_mouse_scrolling: true,
+            x_expand: true,
+            y_expand: true,
+            child: gridBox,
+        });
+        scroll.clip_to_allocation = true;
+        if (isFullscreen && opts?.onRequestClose) {
+            scroll.connect('button-press-event', (a, ev) => {
+                if (ev.get_source?.() === a && ev.get_button() === Clutter.BUTTON_PRIMARY) {
+                    opts.onRequestClose();
+                    return Clutter.EVENT_STOP;
+                }
+                return Clutter.EVENT_PROPAGATE;
+            });
+        }
+        this.add_child(scroll);
+        if (!isFullscreen)
+            this.add_child(this._buildCleanFooter(opts, { includeUser: false, includeSettings: true }));
+    }
+
+    _renderCompact(records, opts) {
+        const containerW = opts?.containerW || 660;
+        const header = new St.BoxLayout({
+            orientation: Clutter.Orientation.HORIZONTAL,
+            style_class: 'sadeem-layout-compact-header',
+            x_expand: true,
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+        header.add_child(new St.Label({
+            text: this._compactAllApps ? I18n.t('all_apps') : I18n.t('pinned_apps'),
+            style_class: 'sadeem-layout-section-heading',
+            x_expand: true,
+            x_align: Clutter.ActorAlign.START,
+            y_align: Clutter.ActorAlign.CENTER,
+            reactive: false,
+        }));
+
+        const chevronRight = this._isRtl ? '‹' : '›';
+        const chevronBack = this._isRtl ? '›' : '‹';
+        const toggleText = this._compactAllApps
+            ? `${chevronBack} ${I18n.t('back_label')}`
+            : `${I18n.t('all_apps')} ${chevronRight}`;
+        const toggleLbl = new St.Label({ text: toggleText, y_align: Clutter.ActorAlign.CENTER, reactive: false });
+        const toggleBtn = new St.Button({
+            style_class: 'sadeem-layout-toggle-pill',
+            can_focus: true,
+            reactive: true,
+            track_hover: true,
+            child: toggleLbl,
+        });
+        toggleBtn.connect('clicked', () => {
+            this._compactAllApps = !this._compactAllApps;
+            this._renderCompactBodyOnly(records, opts);
+        });
+        header.add_child(toggleBtn);
+
+        this._compactHeaderHost = header;
+        const compactPlaceholder = new St.BoxLayout({ orientation: Clutter.Orientation.VERTICAL, x_expand: true });
+        this._compactScrollHost = new St.ScrollView({
+            style_class: 'sadeem-layout-grid-scroll',
+            style: 'min-width: 0px; min-height: 0px;',
+            overlay_scrollbars: true,
+            hscrollbar_policy: St.PolicyType.NEVER,
+            vscrollbar_policy: St.PolicyType.AUTOMATIC,
+            enable_mouse_scrolling: true,
+            x_expand: true,
+            y_expand: true,
+            child: compactPlaceholder,
+        });
+        this._compactScrollHost.clip_to_allocation = true;
+
+        this.add_child(header);
+        this.add_child(this._compactScrollHost);
+        this.add_child(this._buildCleanFooter(opts, { includeUser: true, includeSettings: true }));
+        this._populateCompactContent(records, opts, containerW);
+    }
+
+    _renderCompactBodyOnly(records, opts) {
+        this.renderLayout('compact', records, opts);
+    }
+
+    _populateCompactContent(records, opts, containerW) {
+        if (!this._compactScrollHost) return;
+        if (this._compactAllApps) {
+            const listBox = new St.BoxLayout({
+                orientation: Clutter.Orientation.VERTICAL,
+                style: 'spacing: 3px; padding: 2px 6px;',
+                x_expand: true,
+            });
+            for (const rec of records)
+                listBox.add_child(this._makeAppListRow(rec, opts, 24));
+            this._compactScrollHost.set_child(listBox);
+            return;
+        }
+        const pinned = Array.isArray(opts?.pinnedRecords) && opts.pinnedRecords.length > 0
+            ? opts.pinnedRecords
+            : records.slice(0, 18);
+        const grid = this._buildIconGridBox(pinned, {
+            containerW,
+            tileW: 98,
+            tileH: 90,
+            iconSize: 38,
+            gap: 8,
+            large: false,
+        }, opts);
+        this._compactScrollHost.set_child(grid);
+    }
+
+    _renderClassic(records, opts) {
+        const columns = new St.BoxLayout({
+            orientation: Clutter.Orientation.HORIZONTAL,
+            style_class: 'sadeem-layout-classic-cols',
+            style: 'spacing: 12px; min-width: 0px; min-height: 0px;',
+            x_expand: true,
+            y_expand: true,
+        });
+
+        // Column 1 (Start): Category chips + Scrollable Apps List + Bottom Search Entry
+        const appsCol = new St.BoxLayout({
+            orientation: Clutter.Orientation.VERTICAL,
+            style_class: 'sadeem-layout-classic-apps-col',
+            style: 'spacing: 8px; min-width: 0px; min-height: 0px;',
+            x_expand: true,
+            y_expand: true,
+        });
+
+        const byCat = new Map();
+        for (const rec of records) {
+            const c = classifyClassicCategory(rec);
+            if (!byCat.has(c)) byCat.set(c, []);
+            byCat.get(c).push(rec);
+        }
+
+        const catOrder = ['all', 'sadeem', 'office', 'games', 'social', 'internet', 'media', 'graphics', 'development', 'system', 'utilities'];
+        const catsBar = new St.BoxLayout({ orientation: Clutter.Orientation.HORIZONTAL, style: 'spacing: 5px; padding: 2px;', x_expand: false });
+        const catButtons = new Map();
+        const appsListBox = new St.BoxLayout({ orientation: Clutter.Orientation.VERTICAL, style: 'spacing: 2px; padding: 2px 4px;', x_expand: true });
+        const appsScroll = new St.ScrollView({
+            style_class: 'sadeem-layout-classic-scroll',
+            style: 'min-width: 0px; min-height: 0px;',
+            overlay_scrollbars: true,
+            hscrollbar_policy: St.PolicyType.NEVER,
+            vscrollbar_policy: St.PolicyType.AUTOMATIC,
+            enable_mouse_scrolling: true,
+            x_expand: true,
+            y_expand: true,
+            child: appsListBox,
+        });
+        appsScroll.clip_to_allocation = true;
+        this._searchListHost = appsScroll;
+
+        const populateClassicCat = (catKey) => {
+            this._classicCategory = catKey;
+            for (const [k, btn] of catButtons.entries())
+                btn[k === catKey ? 'add_style_class_name' : 'remove_style_class_name']('sadeem-layout-cat-pill-active');
+            appsListBox.destroy_all_children();
+            const list = catKey === 'all' ? records : (byCat.get(catKey) || []);
+            for (const rec of list)
+                appsListBox.add_child(this._makeAppListRow(rec, opts, 24));
+        };
+
+        for (const cat of catOrder) {
+            if (cat !== 'all' && (!byCat.has(cat) || byCat.get(cat).length === 0))
+                continue;
+            const cLbl = new St.Label({ text: I18n.t(`cat_${cat}`), y_align: Clutter.ActorAlign.CENTER, reactive: false });
+            const cBtn = new St.Button({
+                style_class: 'sadeem-layout-cat-pill',
+                can_focus: true,
+                reactive: true,
+                track_hover: true,
+                child: cLbl,
+            });
+            cBtn.connect('clicked', () => {
+                if (this._classicSearchEntry?.get_text())
+                    this._classicSearchEntry.set_text('');
+                populateClassicCat(cat);
+            });
+            catButtons.set(cat, cBtn);
+            catsBar.add_child(cBtn);
+        }
+
+        const catsScroll = new St.ScrollView({
+            style_class: 'sadeem-layout-cat-scroll',
+            style: 'min-width: 0px; min-height: 0px;',
+            overlay_scrollbars: true,
+            hscrollbar_policy: St.PolicyType.EXTERNAL,
+            vscrollbar_policy: St.PolicyType.NEVER,
+            enable_mouse_scrolling: true,
+            x_expand: true,
+            y_expand: false,
+            child: catsBar,
+        });
+        catsScroll.clip_to_allocation = true;
+
+        this._classicClearIcon = new St.Icon({ icon_name: 'edit-clear-symbolic', style_class: 'sadeem-menu-search-icon', reactive: true, visible: false });
+        this._classicSearchEntry = new St.Entry({
+            hint_text: I18n.t('search_placeholder'),
+            style_class: 'sadeem-menu-search-entry',
+            can_focus: true,
+            reactive: true,
+            x_expand: true,
+        });
+        this._classicSearchEntry.set_primary_icon(new St.Icon({ icon_name: 'edit-find-symbolic', style_class: 'sadeem-menu-search-icon', reactive: false }));
+        this._classicSearchEntry.set_secondary_icon(this._classicClearIcon);
+        this._classicSearchEntry.connect('secondary-icon-clicked', () => {
+            this._classicSearchEntry.set_text('');
+            this._classicSearchEntry.grab_key_focus();
+        });
+        this._classicSearchEntry.get_clutter_text().connect('text-changed', () => {
+            if (this._suppressClassicSearchSig) return;
+            const txt = this._classicSearchEntry.get_text() || '';
+            this._classicClearIcon.visible = txt.length > 0;
+            opts?.onClassicSearchChanged?.(txt);
+        });
+        this._classicSearchEntry.get_clutter_text().connect('activate', () => opts?.onActivateSearch?.());
+
+        appsCol.add_child(catsScroll);
+        appsCol.add_child(appsScroll);
+        appsCol.add_child(this._classicSearchEntry);
+        populateClassicCat(byCat.has(this._classicCategory) || this._classicCategory === 'all' ? this._classicCategory : 'all');
+
+        // Column 2 (End): User Card + Quick Places + Store / Settings + Power Controls
+        const placesCol = new St.BoxLayout({
+            orientation: Clutter.Orientation.VERTICAL,
+            style_class: 'sadeem-layout-classic-places-col',
+            style: 'width: 248px; min-width: 248px; max-width: 248px; spacing: 6px;',
+            x_expand: false,
+            y_expand: true,
+        });
+
+        const userCard = new St.BoxLayout({
+            orientation: Clutter.Orientation.HORIZONTAL,
+            style_class: 'sadeem-layout-classic-user-card',
+            style: 'spacing: 10px;',
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+        userCard.add_child(new St.Icon({ icon_name: 'avatar-default-symbolic', icon_size: 28, y_align: Clutter.ActorAlign.CENTER, reactive: false }));
+        userCard.add_child(new St.Label({ text: getCurrentUserDisplayName(), style_class: 'sadeem-layout-user-name', y_align: Clutter.ActorAlign.CENTER, reactive: false }));
+        placesCol.add_child(userCard);
+
+        const makePlaceBtn = (iconName, labelText, onClick) => {
+            const inner = new St.BoxLayout({ orientation: Clutter.Orientation.HORIZONTAL, style: 'spacing: 8px;', x_expand: true, y_align: Clutter.ActorAlign.CENTER, reactive: false });
+            inner.add_child(new St.Icon({ icon_name: iconName, icon_size: 16, y_align: Clutter.ActorAlign.CENTER, reactive: false }));
+            const lbl = new St.Label({ text: labelText, x_expand: true, y_align: Clutter.ActorAlign.CENTER, reactive: false });
+            lbl.clutter_text.ellipsize = Pango.EllipsizeMode.END;
+            lbl.clutter_text.single_line_mode = true;
+            inner.add_child(lbl);
+            const btn = new St.Button({
+                style_class: 'sadeem-layout-place-btn',
+                button_mask: St.ButtonMask.PRIMARY,
+                can_focus: true,
+                reactive: true,
+                track_hover: true,
+                x_expand: true,
+                x_align: Clutter.ActorAlign.FILL,
+                child: inner,
+            });
+            btn.connect('clicked', onClick);
+            return btn;
+        };
+
+        for (const pl of getUserPlaces()) {
+            placesCol.add_child(makePlaceBtn(pl.icon, I18n.t(pl.key), () => {
+                opts?.onRequestClose?.();
+                openFolderPath(pl.path);
+            }));
+        }
+
+        placesCol.add_child(new St.Widget({ style_class: 'sadeem-layout-classic-sep', x_expand: true, reactive: false }));
+        placesCol.add_child(makePlaceBtn('system-software-install-symbolic', I18n.t('shortcut_store'), () => {
+            opts?.onRequestClose?.();
+            spawnCommandSafe('sadeem-store');
+        }));
+        placesCol.add_child(makePlaceBtn('preferences-system-symbolic', I18n.t('shortcut_settings'), () => {
+            opts?.onRequestClose?.();
+            spawnCommandSafe('sadeem-system');
+        }));
+        placesCol.add_child(makePlaceBtn('emblem-system-symbolic', I18n.t('ctx_menu_settings'), () => opts?.onOpenSettings?.()));
+
+        placesCol.add_child(new St.Widget({ y_expand: true }));
+        placesCol.add_child(this._buildCleanFooter({ ...opts, showPowerButtons: true }, { includeUser: false, includeSettings: false }));
+
+        columns.add_child(appsCol);
+        columns.add_child(placesCol);
+        this.add_child(columns);
+    }
+
+    renderSearch(appResults, fileResults, filesPending, opts) {
+        this._searchResults = [];
+        this._searchButtons = [];
+        this._selectedSearchIndex = -1;
+        this._lastOpts = opts;
+
+        const resultsBox = new St.BoxLayout({
+            orientation: Clutter.Orientation.VERTICAL,
+            style_class: 'sadeem-menu-search-results',
+            x_expand: true,
+        });
+
+        const addSection = (title) => resultsBox.add_child(new St.Label({
+            text: title,
+            style_class: 'sadeem-menu-search-section-label',
+            x_align: Clutter.ActorAlign.START,
+            reactive: false,
+        }));
+
+        if (appResults.length > 0) {
+            addSection(I18n.t('section_apps'));
+            for (const rec of appResults) {
+                const idx = this._searchResults.length;
+                this._searchResults.push({ type: 'app', record: rec });
+                const itemInner = new St.BoxLayout({ orientation: Clutter.Orientation.HORIZONTAL, style: 'spacing: 10px;', x_expand: true, y_align: Clutter.ActorAlign.CENTER, reactive: false });
+                itemInner.add_child(new St.Icon({ gicon: getAppGicon(rec), icon_size: 28, y_align: Clutter.ActorAlign.CENTER, reactive: false }));
+                const txtCol = new St.BoxLayout({ orientation: Clutter.Orientation.VERTICAL, x_expand: true, y_align: Clutter.ActorAlign.CENTER, reactive: false });
+                txtCol.add_child(new St.Label({ text: rec.name, y_align: Clutter.ActorAlign.CENTER, reactive: false }));
+                if (rec.description) {
+                    const desc = new St.Label({ text: rec.description, style_class: 'sadeem-menu-search-desc', reactive: false });
+                    desc.clutter_text.ellipsize = Pango.EllipsizeMode.END;
+                    desc.clutter_text.single_line_mode = true;
+                    txtCol.add_child(desc);
+                }
+                itemInner.add_child(txtCol);
+                const btn = new St.Button({
+                    style_class: 'sadeem-menu-search-row-item',
+                    button_mask: St.ButtonMask.PRIMARY,
+                    can_focus: true,
+                    reactive: true,
+                    track_hover: true,
+                    x_expand: true,
+                    x_align: Clutter.ActorAlign.FILL,
+                    child: itemInner,
+                });
+                btn.connect('clicked', () => opts?.onLaunchApp?.(rec, false));
+                btn.connect('button-press-event', (_b, ev) => {
+                    if (ev.get_button() === Clutter.BUTTON_SECONDARY && opts?.onAppContext) {
+                        const [sx, sy] = ev.get_coords();
+                        opts.onAppContext(rec, sx, sy);
+                        return Clutter.EVENT_STOP;
+                    }
+                    return Clutter.EVENT_PROPAGATE;
+                });
+                this._searchButtons.push(btn);
+                resultsBox.add_child(btn);
+                if (idx === 0) this._setSelectedSearchIndex(0);
+            }
+        }
+
+        if (filesPending) {
+            addSection(I18n.t('section_files'));
+            resultsBox.add_child(new St.Label({ text: I18n.t('searching'), style_class: 'sadeem-menu-empty-status', reactive: false }));
+        } else if (fileResults.length > 0) {
+            addSection(I18n.t('section_files'));
+            for (const fRes of fileResults) {
+                const idx = this._searchResults.length;
+                this._searchResults.push({ type: 'file', fileResult: fRes });
+                const rowBox = new St.BoxLayout({ orientation: Clutter.Orientation.HORIZONTAL, style: 'spacing: 10px;', x_expand: true, y_align: Clutter.ActorAlign.CENTER, reactive: false });
+                if (fRes.icon) rowBox.add_child(new St.Icon({ gicon: fRes.icon, icon_size: 24, y_align: Clutter.ActorAlign.CENTER, reactive: false }));
+                rowBox.add_child(new St.Label({ text: fRes.name || '', x_expand: true, y_align: Clutter.ActorAlign.CENTER, reactive: false }));
+                const fBtn = new St.Button({
+                    style_class: 'sadeem-menu-search-row-item',
+                    button_mask: St.ButtonMask.PRIMARY,
+                    can_focus: true,
+                    reactive: true,
+                    track_hover: true,
+                    x_expand: true,
+                    x_align: Clutter.ActorAlign.FILL,
+                    child: rowBox,
+                });
+                fBtn.connect('clicked', () => opts?.onActivateFile?.(fRes));
+                this._searchButtons.push(fBtn);
+                resultsBox.add_child(fBtn);
+                if (idx === 0 && this._selectedSearchIndex < 0) this._setSelectedSearchIndex(0);
+            }
+        } else if (appResults.length === 0) {
+            resultsBox.add_child(new St.Label({ text: I18n.t('no_results'), style_class: 'sadeem-menu-empty-status', reactive: false }));
+        }
+
+        if (this._layoutMode === 'classic' && this._searchListHost) {
+            this._searchListHost.set_child(resultsBox);
+            return;
+        }
+        this.destroy_all_children();
+        const scroll = new St.ScrollView({
+            style_class: 'sadeem-menu-search-scroll',
+            style: 'min-width: 0px; min-height: 0px;',
+            overlay_scrollbars: true,
+            hscrollbar_policy: St.PolicyType.NEVER,
+            vscrollbar_policy: St.PolicyType.AUTOMATIC,
+            enable_mouse_scrolling: true,
+            x_expand: true,
+            y_expand: true,
+            child: resultsBox,
+        });
+        scroll.clip_to_allocation = true;
+        this.add_child(scroll);
+    }
+
+    _setSelectedSearchIndex(idx) {
+        if (this._selectedSearchIndex >= 0 && this._searchButtons[this._selectedSearchIndex])
+            this._searchButtons[this._selectedSearchIndex].remove_style_class_name('sadeem-menu-result-selected');
+        this._selectedSearchIndex = idx;
+        if (idx >= 0 && this._searchButtons[idx])
+            this._searchButtons[idx].add_style_class_name('sadeem-menu-result-selected');
+    }
+
+    moveSearchSelection(delta) {
+        if (this._searchResults.length === 0) return false;
+        const cur = this._selectedSearchIndex < 0 ? 0 : this._selectedSearchIndex;
+        const next = Math.max(0, Math.min(this._searchResults.length - 1, cur + delta));
+        this._setSelectedSearchIndex(next);
+        return true;
+    }
+
+    getSelectedSearchItem() {
+        return this._selectedSearchIndex >= 0 ? (this._searchResults[this._selectedSearchIndex] || null) : null;
+    }
+}

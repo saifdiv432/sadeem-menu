@@ -98,6 +98,7 @@ class TestSadeemMenuTileBoard(unittest.TestCase):
             "appData.js",
             "searchEngine.js",
             "i18n.js",
+            "layoutViews.js",
             "stylesheet.css",
         ):
             self.assertTrue(
@@ -502,6 +503,10 @@ class TestSadeemMenuTileBoard(unittest.TestCase):
             settings = Gio.Settings.new_full(schema, backend, None)
 
             self.assertEqual(settings.get_int("tile-columns"), 3)
+            self.assertEqual(settings.get_string("menu-layout"), "board")
+            for mode in ("board", "grid", "classic", "compact", "fullscreen"):
+                self.assertTrue(settings.set_string("menu-layout", mode))
+                self.assertEqual(settings.get_string("menu-layout"), mode)
             self.assertEqual(settings.get_int("menu-width"), 1140)
             self.assertEqual(settings.get_int("menu-height"), 680)
             self.assertEqual(settings.get_int("icon-size-level"), 2)
@@ -1254,6 +1259,116 @@ class TestSadeemMenuTileBoard(unittest.TestCase):
         res = _run_gjs_script(script)
         self.assertEqual(res.returncode, 0, f"GJS Wave 2 check failed:\n{res.stderr}\n{res.stdout}")
         self.assertIn("SADEEM_MENU_WAVE2_OK", res.stdout)
+
+    def test_v110_layouts_and_expanded_uninstall_detection(self):
+        with open(os.path.join(MENU_DIR, "extension.js"), "r", encoding="utf-8") as f:
+            ext_src = f.read()
+        with open(os.path.join(MENU_DIR, "menuUI.js"), "r", encoding="utf-8") as f:
+            ui_src = f.read()
+        with open(os.path.join(MENU_DIR, "layoutViews.js"), "r", encoding="utf-8") as f:
+            lv_src = f.read()
+        with open(os.path.join(MENU_DIR, "contextMenu.js"), "r", encoding="utf-8") as f:
+            ctx_src = f.read()
+
+        # Super key POPUP & lockscreen guards remain intact
+        self.assertIn("Shell.ActionMode.NORMAL | Shell.ActionMode.OVERVIEW | Shell.ActionMode.POPUP", ext_src)
+        self.assertIn("Main.sessionMode?.isLocked || Main.screenShield?.locked", ext_src)
+
+        # Live menu-layout wiring across menuUI.js & layoutViews.js
+        self.assertIn("'menu-layout'", ui_src)
+        self.assertIn("LayoutViewsContainer", ui_src)
+        for layout_name in ("board", "grid", "classic", "compact", "fullscreen"):
+            self.assertIn(f"'{layout_name}'", lv_src)
+        for place in ("folder_home", "folder_documents", "folder_downloads", "folder_pictures", "folder_music", "folder_videos"):
+            self.assertIn(place, lv_src)
+        self.assertIn("sadeem-store", lv_src)
+        self.assertIn("sadeem-system", lv_src)
+        self.assertIn("onRequestClose", lv_src)
+
+        # Expanded Distrobox / Windows / GitHub uninstall detection & launcher
+        self.assertIn("classifyUninstallableDesktop", ctx_src)
+        self.assertIn("resolveDesktopPath", ctx_src)
+        self.assertIn("/usr/bin/sadeem-uninstaller", ctx_src)
+        self.assertIn('sadeem-win-', ctx_src)
+
+        # Check sadeem-menu.spec lists layoutViews.js and Version 1.1.0
+        with open(os.path.join(REPO_ROOT, "sadeem-menu.spec"), "r", encoding="utf-8") as f:
+            spec = f.read()
+        self.assertIn("layoutViews.js", spec)
+        self.assertIn("1.1.0", spec)
+
+        # Live GJS tests for classifyUninstallableDesktop & menu layout normalization
+        script = f"""
+        import * as AppData from 'file://{os.path.join(MENU_DIR, "appData.js")}';
+        const home = '/home/tester';
+
+        if (JSON.stringify(AppData.VALID_MENU_LAYOUTS) !== JSON.stringify(['board', 'grid', 'classic', 'compact', 'fullscreen']))
+            throw new Error('Unexpected VALID_MENU_LAYOUTS');
+        if (AppData.normalizeMenuLayout('fullscreen') !== 'fullscreen' || AppData.normalizeMenuLayout('unknown') !== 'board')
+            throw new Error('normalizeMenuLayout mismatch');
+
+        // Distrobox desktop in ~/.local/share/applications/
+        const db1 = AppData.classifyUninstallableDesktop({{
+            cleanId: 'ubuntu-firefox',
+            filename: `${{home}}/.local/share/applications/ubuntu-firefox.desktop`,
+            content: '[Desktop Entry]\\nName=Firefox\\nExec=distrobox-enter -n ubuntu -- firefox %u\\n',
+            homeDir: home,
+        }});
+        if (db1 !== 'distrobox') throw new Error('Expected distrobox for distrobox-enter, got ' + db1);
+
+        const db2 = AppData.classifyUninstallableDesktop({{
+            cleanId: 'fedora-gimp',
+            filename: `${{home}}/.local/share/applications/fedora-gimp.desktop`,
+            content: '[Desktop Entry]\\nName=GIMP\\nExec=/usr/bin/distrobox enter fedora -- gimp\\n',
+            homeDir: home,
+        }});
+        if (db2 !== 'distrobox') throw new Error('Expected distrobox for distrobox enter, got ' + db2);
+
+        // Windows apps (sadeem-windows-exe-handler, bottles-cli, X-Sadeem-Windows-App=true)
+        const w1 = AppData.classifyUninstallableDesktop({{
+            cleanId: 'sadeem-win-notepadpp',
+            filename: `${{home}}/.local/share/applications/sadeem-win-notepadpp.desktop`,
+            content: '[Desktop Entry]\\nName=Notepad++\\nExec=sadeem-windows-exe-handler "/path/app.exe"\\nX-Sadeem-Windows-App=true\\n',
+            homeDir: home,
+        }});
+        if (w1 !== 'windows') throw new Error('Expected windows for sadeem-win-*, got ' + w1);
+
+        const w2 = AppData.classifyUninstallableDesktop({{
+            cleanId: 'custom-bottle-app',
+            filename: '/usr/local/share/applications/custom-bottle-app.desktop',
+            content: '[Desktop Entry]\\nExec=bottles-cli run -b Games -p App\\n',
+            homeDir: home,
+        }});
+        if (w2 !== 'windows') throw new Error('Expected windows for bottles-cli, got ' + w2);
+
+        const w3 = AppData.classifyUninstallableDesktop({{
+            cleanId: 'win-attr-app',
+            filename: `${{home}}/.local/share/applications/win-attr-app.desktop`,
+            content: '[Desktop Entry]\\nExec=/usr/bin/env wine app.exe\\nX-Sadeem-Windows-App=true\\n',
+            homeDir: home,
+        }});
+        if (w3 !== 'windows') throw new Error('Expected windows for X-Sadeem-Windows-App=true, got ' + w3);
+
+        // GitHub / Sadeem Store user-space apps (~/.local/share/sadeem-store/apps/)
+        const gh1 = AppData.classifyUninstallableDesktop({{
+            cleanId: 'zapfast',
+            filename: `${{home}}/.local/share/applications/zapfast.desktop`,
+            content: `[Desktop Entry]\\nExec=${{home}}/.local/share/sadeem-store/apps/zapfast/zapfast\\n`,
+            homeDir: home,
+        }});
+        if (gh1 !== 'sadeem-store-user') throw new Error('Expected sadeem-store-user, got ' + gh1);
+
+        // Core excluded OS components must return null
+        for (const coreId of ['sadeem-system', 'sadeem-store', 'org.gnome.Settings']) {{
+            if (AppData.classifyUninstallableDesktop({{ cleanId: coreId, filename: `/usr/share/applications/${{coreId}}.desktop`, content: '[Desktop Entry]\\nExec=foo\\n', homeDir: home }}) !== null)
+                throw new Error('Core app should not be uninstallable: ' + coreId);
+        }}
+
+        print('V110_MENU_GJS_OK');
+        """
+        res = _run_gjs_script(script)
+        self.assertEqual(res.returncode, 0, f"v1.1.0 GJS test failed:\n{res.stderr}\n{res.stdout}")
+        self.assertIn("V110_MENU_GJS_OK", res.stdout)
 
     def test_spec_and_license(self):
         with open(os.path.join(REPO_ROOT, "sadeem-menu.spec"), "r", encoding="utf-8") as f:
