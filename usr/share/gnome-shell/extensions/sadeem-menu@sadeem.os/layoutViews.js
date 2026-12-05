@@ -140,13 +140,13 @@ export function computeLayoutGeometry(layoutMode, {
             showTopBar: false,
             showSidebarToggle: false,
             showBottomStrip: false,
-            resizable: true,
+            resizable: false,
             isFullscreen: false,
         };
     }
     if (mode === 'grid') {
         const totalWidth = TileLayout.clampNumber(desiredWidth || 980, 480, Math.max(480, waW - 4));
-        const totalHeight = TileLayout.clampNumber(desiredHeight || 640, 400, Math.max(400, waH - 4));
+        const totalHeight = TileLayout.clampNumber(desiredHeight || 520, 360, Math.max(360, waH - 4));
         return {
             layoutMode: 'grid',
             totalWidth,

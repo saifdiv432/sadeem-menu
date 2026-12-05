@@ -1,5 +1,5 @@
 Name:           sadeem-menu
-Version:        %{?pkg_version}%{!?pkg_version:1.1.3}
+Version:        %{?pkg_version}%{!?pkg_version:1.1.4}
 Release:        1
 Summary:        Sadeem Menu — Unified 2D Free-Board & Compact Group Application Menu for GNOME Shell
 License:        GPL-3.0-or-later
