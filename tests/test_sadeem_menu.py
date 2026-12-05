@@ -1389,7 +1389,8 @@ class TestSadeemMenuTileBoard(unittest.TestCase):
         self.assertIn("_getMonitorRect", ui_src)
 
         # Clean borderless grid (6..8 cols), fullscreen 96px safe bottom margin, compact default filler
-        self.assertIn("minCols: isFullscreen ? 5 : 6", lv_src)
+        self.assertIn("minCols: isFullscreen ? 5 : 4", lv_src)
+        self.assertIn("horizontalReserve: isFullscreen ? 96 : 84", lv_src)
         self.assertIn("maxCols: isFullscreen ? 10 : 8", lv_src)
         self.assertIn("padding: 12px 24px 96px 24px;", lv_src)
         self.assertIn("buildCompactDefaultPinnedApps", lv_src)
@@ -1477,6 +1478,71 @@ class TestSadeemMenuTileBoard(unittest.TestCase):
             self.assertIn(tok, spec)
         with open(os.path.join(REPO_ROOT, "LICENSE"), "r", encoding="utf-8") as f:
             self.assertIn("Version 3, 29 June 2007", f.read())
+
+
+
+    def test_v119_boxpointer_centering_and_grid_scrollbar_reserve(self):
+        from pathlib import Path
+        import re
+        ext_dir = Path(__file__).resolve().parent.parent / "usr/share/gnome-shell/extensions/sadeem-menu@sadeem.os"
+        lv_src = (ext_dir / "layoutViews.js").read_text(encoding="utf-8")
+        mu_src = (ext_dir / "menuUI.js").read_text(encoding="utf-8")
+
+        self.assertIn("export function installBoxPointerPlacementHook", lv_src)
+        self.assertIn("installBoxPointerPlacementHook", mu_src)
+        self.assertIn("this._restoreBoxPointer?.()", mu_src)
+        self.assertLess(len(mu_src.splitlines()), 450)
+
+        m = re.search(r"export (function installBoxPointerPlacementHook\([\s\S]*?\n\})", lv_src)
+        self.assertIsNotNone(m, "installBoxPointerPlacementHook body not found")
+        hook_fn = m.group(1)
+
+        js_code = hook_fn + """
+let mode = 'board';
+const bp = {
+    x: 0, width: 900, _xPosition: 0, _yPosition: 0,
+    set_position(x, y) { this.x = x; this.y = y; },
+    set_size(w, h) { this.width = w; this.height = h; },
+    _reposition(_box) { this._xPosition = 1750; this.x = 1750; },
+};
+const orig = bp._reposition;
+const restore = installBoxPointerPlacementHook(bp, () => ({
+    mode,
+    monitor: { x: 0, y: 0, width: 1920, height: 1080 },
+    menuW: mode === 'classic' ? 700 : 860,
+}));
+for (const m of ['board', 'grid', 'classic', 'compact']) {
+    mode = m;
+    bp.width = m === 'classic' ? 700 : 860;
+    bp._reposition({ x1: 0, x2: bp.width, y1: 0, y2: 540 });
+    const expected = Math.round((1920 - bp.width) / 2);
+    if (bp.x !== expected || bp._xPosition !== expected)
+        throw new Error(`Expected ${expected} for ${m}, got x=${bp.x} _xPosition=${bp._xPosition}`);
+}
+mode = 'fullscreen';
+bp._reposition({ x1: 0, x2: 1920, y1: 0, y2: 996 });
+if (bp.x !== 0 || bp.width !== 1920)
+    throw new Error(`Fullscreen mismatch: x=${bp.x}, w=${bp.width}`);
+restore();
+if (bp._reposition !== orig)
+    throw new Error('BoxPointer _reposition was not restored');
+print('OK_V119_BP');
+"""
+        import subprocess, tempfile
+        with tempfile.NamedTemporaryFile("w", suffix=".mjs", delete=False, encoding="utf-8") as tf:
+            tf.write(js_code)
+            tmp_mjs = tf.name
+        try:
+            out = subprocess.check_output(["gjs", "-m", tmp_mjs], text=True)
+        finally:
+            Path(tmp_mjs).unlink(missing_ok=True)
+        self.assertIn("OK_V119_BP", out)
+
+        usable = 860 - 84
+        tile_w, gap = 94, 6
+        cols = max(4, min(8, (usable + gap) // (tile_w + gap)))
+        self.assertEqual(cols, 7)
+        self.assertLessEqual(cols * tile_w + (cols - 1) * gap + 32, 860 - 60)
 
 
 if __name__ == "__main__":

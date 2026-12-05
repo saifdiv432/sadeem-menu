@@ -18,7 +18,7 @@ import { ContextMenuOverlay, buildBackgroundMenuItems, buildGroupAppMenuItems, b
 import { DragManager, applyBoardDrop } from './dragManager.js';
 import { GroupModalOverlay } from './groupModal.js';
 import * as I18n from './i18n.js';
-import { LayoutViewsContainer, collectPinnedRecords, computeLayoutGeometry } from './layoutViews.js';
+import { LayoutViewsContainer, collectPinnedRecords, computeLayoutGeometry, installBoxPointerPlacementHook } from './layoutViews.js';
 import { ResizeOverlay } from './resizeManager.js';
 import { SidebarView } from './sidebarView.js';
 import * as TileLayout from './tileLayout.js';
@@ -57,8 +57,10 @@ export class SadeemPanelButton extends PanelMenu.Button {
         this.add_child(box);
 
         this.menu.actor.add_style_class_name('sadeem-popup-menu');
-        if (this.menu._boxPointer)
+        if (this.menu._boxPointer) {
             this.menu._boxPointer.style = '-arrow-base: 0px; -arrow-rise: 0px; -boxpointer-gap: 6px; -arrow-border-radius: 20px;';
+            this._restoreBoxPointer = installBoxPointerPlacementHook(this.menu._boxPointer, () => (this._destroyed ? null : { mode: this._getMenuLayout(), monitor: this._getMonitorRect(), menuW: this._currentMenuW }));
+        }
 
         this._buildMenuContents();
         this._connectSignals();
@@ -186,7 +188,7 @@ export class SadeemPanelButton extends PanelMenu.Button {
         if (this._destroyed || !this.menu || !this.menu.actor) return;
         const m = this._getMonitorRect(); const mode = this._getMenuLayout();
         if (mode === 'fullscreen') { this.menu.actor.set_position?.(m.x, m.y); this.menu.actor.set_size?.(m.width, Math.max(480, m.height - 84)); }
-        else if (mode === 'board' || mode === 'grid' || mode === 'compact') { const w = Math.max(this._currentMenuW || 0, this.menu.actor.width || 0); this.menu.actor.x = Math.round(m.x + Math.max(8, (m.width - w) / 2)); }
+        else if (mode === 'board' || mode === 'grid' || mode === 'classic' || mode === 'compact') { const w = Math.max(this._currentMenuW || 0, this.menu.actor.width || 0); this.menu.actor.x = Math.round(m.x + Math.max(8, (m.width - w) / 2)); }
     }
     _getFavoriteIds() {
         try { if (!this._shellFavSettings) this._shellFavSettings = new Gio.Settings({ schema_id: 'org.gnome.shell' }); return this._shellFavSettings.get_strv('favorite-apps') || []; } catch (_e) { return []; }
@@ -437,7 +439,7 @@ export class SadeemPanelButton extends PanelMenu.Button {
         this._destroyed = true; this._onMenuClosed();
         this._dragManager?.destroy(); this._dragManager = null; this._resizeOverlay = null;
         if (this._focusIdleId) { GLib.source_remove(this._focusIdleId); this._focusIdleId = null; }
-        if (this._fsIdleId) { GLib.source_remove(this._fsIdleId); this._fsIdleId = null; }
+        if (this._fsIdleId) { GLib.source_remove(this._fsIdleId); this._fsIdleId = null; } this._restoreBoxPointer?.(); this._restoreBoxPointer = null;
         if (this._openStateSigId) { try { this.menu.disconnect(this._openStateSigId); } catch (_e) {} this._openStateSigId = null; }
         if (this._keyPressSigId) { try { this.menu.actor.disconnect(this._keyPressSigId); } catch (_e) {} this._keyPressSigId = null; }
         for (const id of this._settingSignals) { try { this._settings.disconnect(id); } catch (_e) {} }

@@ -86,6 +86,40 @@ export function collectPinnedRecords(boardItems) {
     return out;
 }
 
+export function installBoxPointerPlacementHook(boxPointer, getPlacement) {
+    if (!boxPointer || typeof boxPointer._reposition !== 'function' || boxPointer._sadeemOrigReposition)
+        return () => {};
+    const origReposition = boxPointer._reposition;
+    boxPointer._sadeemOrigReposition = origReposition;
+    boxPointer._reposition = function (allocationBox) {
+        origReposition.call(this, allocationBox);
+        try {
+            const p = getPlacement?.();
+            if (!p || !p.monitor)
+                return;
+            const m = p.monitor;
+            if (p.mode === 'fullscreen') {
+                this._xPosition = m.x;
+                this._yPosition = m.y;
+                this.set_position?.(m.x, m.y);
+                this.set_size?.(m.width, Math.max(480, m.height - 84));
+            } else if (p.mode === 'board' || p.mode === 'grid' || p.mode === 'classic' || p.mode === 'compact') {
+                const boxW = allocationBox ? Math.max(0, allocationBox.x2 - allocationBox.x1) : 0;
+                const w = Math.max(p.menuW || 0, this.width || 0, boxW);
+                const centeredX = Math.round(m.x + Math.max(8, (m.width - w) / 2));
+                this._xPosition = centeredX;
+                this.x = centeredX;
+            }
+        } catch (_e) {}
+    };
+    return () => {
+        if (boxPointer && boxPointer._sadeemOrigReposition) {
+            boxPointer._reposition = boxPointer._sadeemOrigReposition;
+            delete boxPointer._sadeemOrigReposition;
+        }
+    };
+}
+
 export function computeLayoutGeometry(layoutMode, {
     workAreaWidth = 1916,
     workAreaHeight = 1040,
@@ -377,13 +411,14 @@ export class LayoutViewsContainer extends St.BoxLayout {
         return row;
     }
 
-    _buildIconGridBox(records, { containerW = 860, tileW = 88, tileH = 84, iconSize = 40, gap = 6, large = false, minCols = 2, maxCols = 16 } = {}, opts) {
-        const usableW = Math.max(tileW + 16, containerW - (large ? 64 : 24));
+    _buildIconGridBox(records, { containerW = 860, tileW = 88, tileH = 84, iconSize = 40, gap = 6, large = false, minCols = 2, maxCols = 16, horizontalReserve = null } = {}, opts) {
+        const reserve = Number.isFinite(horizontalReserve) ? horizontalReserve : (large ? 96 : 44);
+        const usableW = Math.max(tileW + 16, containerW - reserve);
         const rawCols = Math.floor((usableW + gap) / (tileW + gap));
         const cols = TileLayout.clampNumber(rawCols, minCols, maxCols);
         const grid = new St.BoxLayout({
             orientation: Clutter.Orientation.VERTICAL,
-            style: large ? `spacing: ${gap}px; padding: 12px 24px 96px 24px;` : `spacing: ${gap}px; padding: 4px 6px;`,
+            style: large ? `spacing: ${gap}px; padding: 12px 24px 96px 24px;` : `spacing: ${gap}px; padding: 4px 16px;`,
             x_expand: true,
             x_align: Clutter.ActorAlign.CENTER,
             reactive: true,
@@ -488,8 +523,9 @@ export class LayoutViewsContainer extends St.BoxLayout {
             iconSize,
             gap: isFullscreen ? 18 : 6,
             large: isFullscreen,
-            minCols: isFullscreen ? 5 : 6,
+            minCols: isFullscreen ? 5 : 4,
             maxCols: isFullscreen ? 10 : 8,
+            horizontalReserve: isFullscreen ? 96 : 84,
         }, opts);
 
         const scroll = new St.ScrollView({
