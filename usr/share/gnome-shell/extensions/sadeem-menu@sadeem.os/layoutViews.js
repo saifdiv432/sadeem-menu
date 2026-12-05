@@ -115,8 +115,8 @@ export function computeLayoutGeometry(layoutMode, {
         };
     }
     if (mode === 'compact') {
-        const totalWidth = TileLayout.clampNumber(640, 460, Math.max(460, waW - 8));
-        const totalHeight = TileLayout.clampNumber(440, 360, Math.max(360, waH - 8));
+        const totalWidth = TileLayout.clampNumber(660, 480, Math.max(480, waW - 8));
+        const totalHeight = TileLayout.clampNumber(540, 420, Math.max(420, waH - 8));
         return {
             layoutMode: 'compact',
             totalWidth,
@@ -145,8 +145,8 @@ export function computeLayoutGeometry(layoutMode, {
         };
     }
     if (mode === 'grid') {
-        const totalWidth = TileLayout.clampNumber(desiredWidth || 980, 480, Math.max(480, waW - 4));
-        const totalHeight = TileLayout.clampNumber(desiredHeight || 520, 360, Math.max(360, waH - 4));
+        const totalWidth = TileLayout.clampNumber(desiredWidth || 860, 480, Math.max(480, waW - 4));
+        const totalHeight = TileLayout.clampNumber(desiredHeight || 540, 360, Math.max(360, waH - 4));
         return {
             layoutMode: 'grid',
             totalWidth,

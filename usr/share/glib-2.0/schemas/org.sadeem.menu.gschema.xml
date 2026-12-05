@@ -34,6 +34,18 @@
       <summary>Menu popup height</summary>
       <description>Free pixel height of the Sadeem Menu popup container (380..1020px).</description>
     </key>
+    <key name="grid-width" type="i">
+      <range min="480" max="1800"/>
+      <default>860</default>
+      <summary>Grid layout width</summary>
+      <description>Independent saved width in pixels for the All-Apps Grid layout.</description>
+    </key>
+    <key name="grid-height" type="i">
+      <range min="360" max="1100"/>
+      <default>540</default>
+      <summary>Grid layout height</summary>
+      <description>Independent saved height in pixels for the All-Apps Grid layout.</description>
+    </key>
 
     <key name="icon-size-level" type="i">
       <default>2</default>
