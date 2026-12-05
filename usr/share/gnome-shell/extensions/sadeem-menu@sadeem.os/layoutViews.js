@@ -130,8 +130,8 @@ export function computeLayoutGeometry(layoutMode, {
         };
     }
     if (mode === 'classic') {
-        const totalWidth = TileLayout.clampNumber(660, 520, Math.max(520, waW - 8));
-        const totalHeight = TileLayout.clampNumber(560, 440, Math.max(440, waH - 8));
+        const totalWidth = TileLayout.clampNumber(700, 540, Math.max(540, waW - 8));
+        const totalHeight = TileLayout.clampNumber(600, 480, Math.max(480, waH - 8));
         return {
             layoutMode: 'classic',
             totalWidth,
@@ -212,24 +212,39 @@ export class LayoutViewsContainer extends St.BoxLayout {
     resetTransientState() {
         this._compactAllApps = false;
         this._classicCategory = 'all';
-        if (this._classicSearchEntry?.get_text()) {
-            this._suppressClassicSearchSig = true;
-            try { this._classicSearchEntry.set_text(''); } finally { this._suppressClassicSearchSig = false; }
+        try {
+            if (this._classicSearchEntry?.get_stage?.() && this._classicSearchEntry.get_text()) {
+                this._suppressClassicSearchSig = true;
+                try { this._classicSearchEntry.set_text(''); } finally { this._suppressClassicSearchSig = false; }
+            }
+            if (this._classicClearIcon?.get_stage?.())
+                this._classicClearIcon.visible = false;
+        } catch (_e) {
+            this._classicSearchEntry = null;
+            this._classicClearIcon = null;
         }
-        if (this._classicClearIcon)
-            this._classicClearIcon.visible = false;
     }
 
     setClassicSearchText(text) {
-        if (!this._classicSearchEntry) return;
-        this._suppressClassicSearchSig = true;
-        try { this._classicSearchEntry.set_text(text || ''); } finally { this._suppressClassicSearchSig = false; }
-        if (this._classicClearIcon)
-            this._classicClearIcon.visible = Boolean(text && text.length > 0);
+        try {
+            if (!this._classicSearchEntry?.get_stage?.()) return;
+            this._suppressClassicSearchSig = true;
+            try { this._classicSearchEntry.set_text(text || ''); } finally { this._suppressClassicSearchSig = false; }
+            if (this._classicClearIcon?.get_stage?.())
+                this._classicClearIcon.visible = Boolean(text && text.length > 0);
+        } catch (_e) {
+            this._classicSearchEntry = null;
+            this._classicClearIcon = null;
+        }
     }
 
     focusClassicSearch() {
-        this._classicSearchEntry?.grab_key_focus?.();
+        try {
+            if (this._classicSearchEntry?.get_stage?.())
+                this._classicSearchEntry.grab_key_focus?.();
+        } catch (_e) {
+            this._classicSearchEntry = null;
+        }
     }
 
     renderLayout(layoutMode, records, opts) {
@@ -240,6 +255,8 @@ export class LayoutViewsContainer extends St.BoxLayout {
         this._searchResults = [];
         this._searchButtons = [];
         this._selectedSearchIndex = -1;
+        this._classicSearchEntry = null;
+        this._classicClearIcon = null;
         this._searchListHost = null;
         this.destroy_all_children();
 
@@ -657,8 +674,11 @@ export class LayoutViewsContainer extends St.BoxLayout {
                 can_focus: true,
                 reactive: true,
                 track_hover: true,
+                style: 'min-width: 0px; padding: 5px 11px;',
+                x_expand: false,
                 child: cLbl,
             });
+            cLbl.clutter_text.ellipsize = Pango.EllipsizeMode.NONE;
             cBtn.connect('clicked', () => {
                 if (this._classicSearchEntry?.get_text())
                     this._classicSearchEntry.set_text('');
@@ -769,8 +789,13 @@ export class LayoutViewsContainer extends St.BoxLayout {
         placesCol.add_child(new St.Widget({ y_expand: true }));
         placesCol.add_child(this._buildCleanFooter({ ...opts, showPowerButtons: true }, { includeUser: false, includeSettings: false }));
 
-        columns.add_child(appsCol);
-        columns.add_child(placesCol);
+        if (opts.isRtl) {
+            columns.add_child(placesCol);
+            columns.add_child(appsCol);
+        } else {
+            columns.add_child(appsCol);
+            columns.add_child(placesCol);
+        }
         this.add_child(columns);
     }
 
@@ -868,6 +893,9 @@ export class LayoutViewsContainer extends St.BoxLayout {
             this._searchListHost.set_child(resultsBox);
             return;
         }
+        this._classicSearchEntry = null;
+        this._classicClearIcon = null;
+        this._searchListHost = null;
         this.destroy_all_children();
         const scroll = new St.ScrollView({
             style_class: 'sadeem-menu-search-scroll',
