@@ -134,9 +134,9 @@ export class SadeemPanelButton extends PanelMenu.Button {
                 if (['menu-layout', 'icon-size-level', 'auto-categorize', 'disabled-smart-groups', 'layout-config', 'show-all-apps-sidebar'].includes(k)) this._boardDirty = true;
                 if (k === 'show-all-apps-sidebar') this._sidebarDirty = true;
                 if (['show-most-used', 'show-recently-installed', 'most-used-count', 'recently-installed-count', 'bottom-section-count'].includes(k)) this._stripKey = '';
-                if (this._suppressResizeSettings || !this.menu.isOpen) return;
-                this._lastOpenGeomKey = ''; this._lastOpenThemeKey = ''; this._layoutDirty = true; this._applyGeometry();
-                this.renderCurrentView();
+                this._lastOpenGeomKey = ''; this._lastOpenThemeKey = ''; this._layoutDirty = true;
+                if (this._suppressResizeSettings) return;
+                this._applyGeometry(); if (!this.menu.isOpen) return; this.renderCurrentView();
                 if (this._groupModal.isOpen && (k === 'layout-config' || k === 'auto-categorize' || k === 'disabled-smart-groups')) this._refreshOpenModal();
             }));
         }
@@ -184,7 +184,7 @@ export class SadeemPanelButton extends PanelMenu.Button {
     }
     _syncFullscreenPlacement() {
         if (this._destroyed || !this.menu || this._getMenuLayout() !== 'fullscreen') return;
-        const wa = this._getWorkArea(); this.menu.actor?.set_position?.(wa.x, wa.y); this.menu.actor?.set_size?.(wa.width, wa.height);
+        const m = this._getMonitorRect(); this.menu.actor?.set_position?.(m.x, m.y); this.menu.actor?.set_size?.(m.width, Math.max(480, m.height - 84));
     }
     _getFavoriteIds() {
         try { if (!this._shellFavSettings) this._shellFavSettings = new Gio.Settings({ schema_id: 'org.gnome.shell' }); return this._shellFavSettings.get_strv('favorite-apps') || []; } catch (_e) { return []; }

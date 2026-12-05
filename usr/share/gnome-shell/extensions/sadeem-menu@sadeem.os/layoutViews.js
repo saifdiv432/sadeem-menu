@@ -105,7 +105,7 @@ export function computeLayoutGeometry(layoutMode, {
         return {
             layoutMode: 'fullscreen',
             totalWidth: monW,
-            totalHeight: monH,
+            totalHeight: Math.max(480, monH - 84),
             boardWidth: Math.max(560, monW - 48),
             showTopBar: true,
             showSidebarToggle: false,
@@ -115,8 +115,8 @@ export function computeLayoutGeometry(layoutMode, {
         };
     }
     if (mode === 'compact') {
-        const totalWidth = TileLayout.clampNumber(Math.min(desiredWidth || 680, 720), 460, Math.max(460, waW - 8));
-        const totalHeight = TileLayout.clampNumber(Math.min(desiredHeight || 580, 620), 420, Math.max(420, waH - 8));
+        const totalWidth = TileLayout.clampNumber(640, 460, Math.max(460, waW - 8));
+        const totalHeight = TileLayout.clampNumber(440, 360, Math.max(360, waH - 8));
         return {
             layoutMode: 'compact',
             totalWidth,
@@ -130,8 +130,8 @@ export function computeLayoutGeometry(layoutMode, {
         };
     }
     if (mode === 'classic') {
-        const totalWidth = TileLayout.clampNumber(Math.min(desiredWidth || 780, 920), 540, Math.max(540, waW - 4));
-        const totalHeight = TileLayout.clampNumber(desiredHeight || 620, 440, Math.max(440, waH - 4));
+        const totalWidth = TileLayout.clampNumber(660, 520, Math.max(520, waW - 8));
+        const totalHeight = TileLayout.clampNumber(560, 440, Math.max(440, waH - 8));
         return {
             layoutMode: 'classic',
             totalWidth,
@@ -283,8 +283,7 @@ export class LayoutViewsContainer extends St.BoxLayout {
         });
         lbl.clutter_text.ellipsize = Pango.EllipsizeMode.END;
         lbl.clutter_text.single_line_mode = true;
-        box.add_child(icon);
-        box.add_child(lbl);
+        if (opts.isRtl) { box.add_child(lbl); box.add_child(icon); } else { box.add_child(icon); box.add_child(lbl); }
 
         const btn = new St.Button({
             style_class: large ? 'sadeem-layout-tile sadeem-layout-tile-fullscreen' : 'sadeem-layout-tile',
