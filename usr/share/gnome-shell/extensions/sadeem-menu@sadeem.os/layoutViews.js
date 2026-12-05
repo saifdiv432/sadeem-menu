@@ -723,7 +723,6 @@ export class LayoutViewsContainer extends St.BoxLayout {
         });
         this._classicSearchEntry.get_clutter_text().connect('activate', () => opts?.onActivateSearch?.());
 
-        appsCol.add_child(catsScroll);
         appsCol.add_child(appsScroll);
         appsCol.add_child(this._classicSearchEntry);
         populateClassicCat(byCat.has(this._classicCategory) || this._classicCategory === 'all' ? this._classicCategory : 'all');
