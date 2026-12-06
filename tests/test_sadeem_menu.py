@@ -1483,7 +1483,7 @@ class TestSadeemMenuTileBoard(unittest.TestCase):
 
     def test_v119_boxpointer_centering_and_grid_scrollbar_reserve(self):
         from pathlib import Path
-        import re
+        import re, subprocess, tempfile
         ext_dir = Path(__file__).resolve().parent.parent / "usr/share/gnome-shell/extensions/sadeem-menu@sadeem.os"
         lv_src = (ext_dir / "layoutViews.js").read_text(encoding="utf-8")
         mu_src = (ext_dir / "menuUI.js").read_text(encoding="utf-8")
@@ -1491,6 +1491,7 @@ class TestSadeemMenuTileBoard(unittest.TestCase):
         self.assertIn("export function installBoxPointerPlacementHook", lv_src)
         self.assertIn("installBoxPointerPlacementHook", mu_src)
         self.assertIn("this._restoreBoxPointer?.()", mu_src)
+        self.assertNotIn("const catsScroll =", lv_src)
         self.assertLess(len(mu_src.splitlines()), 450)
 
         m = re.search(r"export (function installBoxPointerPlacementHook\([\s\S]*?\n\})", lv_src)
@@ -1499,45 +1500,44 @@ class TestSadeemMenuTileBoard(unittest.TestCase):
 
         js_code = hook_fn + """
 let mode = 'board';
-function makeBox(w, h) {
-    return {
-        x1: 0, y1: 0, x2: w, y2: h,
-        get_width() { return this.x2 - this.x1; },
-        get_height() { return this.y2 - this.y1; },
-        set_origin(x, y) { const bw = this.get_width(), bh = this.get_height(); this.x1 = x; this.y1 = y; this.x2 = x + bw; this.y2 = y + bh; },
-        set_size(nw, nh) { this.x2 = this.x1 + nw; this.y2 = this.y1 + nh; },
-    };
-}
+let lastSrc = null, lastAlign = null, anchorDestroyed = false;
+const fakeUiGroup = { children: [], add_child(c) { this.children.push(c); }, remove_child(c) { this.children = this.children.filter(x => x !== c); } };
+const makeAnchor = () => ({
+    x: 0, y: 0, w: 1, h: 1,
+    set_position(x, y) { this.x = x; this.y = y; },
+    set_size(w, h) { this.w = w; this.h = h; },
+    get_parent() { return fakeUiGroup; },
+    destroy() { anchorDestroyed = true; },
+});
+const sButton = { get_transformed_position() { return [1200, 720]; }, get_transformed_size() { return [40, 40]; } };
 const bp = {
-    x: 0, y: 400, width: 900, _xPosition: 0, _yPosition: 400,
-    _reposition(box) { box.set_origin(1750, 400); },
+    x: 0, y: 0, w: 0, h: 0,
+    set_position(x, y) { this.x = x; this.y = y; },
+    set_size(w, h) { this.w = w; this.h = h; },
+    setPosition(src, align) { lastSrc = src; lastAlign = align; },
 };
-const orig = bp._reposition;
+const orig = bp.setPosition;
 const restore = installBoxPointerPlacementHook(bp, () => ({
     mode,
-    monitor: { x: 0, y: 0, width: 1920, height: 1080 },
+    monitor: { x: 0, y: 0, width: 1366, height: 768 },
     menuW: mode === 'classic' ? 700 : 860,
-}));
+}), sButton, fakeUiGroup, makeAnchor);
+
 for (const m of ['board', 'grid', 'classic', 'compact']) {
     mode = m;
-    bp.width = m === 'classic' ? 700 : 860;
-    const box = makeBox(bp.width, 540);
-    bp._reposition(box);
-    const expected = Math.floor((1920 - bp.width) / 2);
-    if (box.x1 !== expected || box.y1 !== 400)
-        throw new Error(`Expected (${expected}, 400) for ${m}, got (${box.x1}, ${box.y1})`);
+    bp.setPosition(sButton, 0.0);
+    if (lastSrc === sButton || lastAlign !== 0.5 || lastSrc.x !== 683 || lastSrc.y !== 720)
+        throw new Error(`Center anchor mismatch for ${m}: x=${lastSrc?.x}, y=${lastSrc?.y}, align=${lastAlign}`);
 }
 mode = 'fullscreen';
-const fbox = makeBox(800, 500);
-bp._reposition(fbox);
-if (fbox.x1 !== 0 || fbox.y1 !== 0 || fbox.get_width() !== 1920)
-    throw new Error(`Fullscreen mismatch: (${fbox.x1}, ${fbox.y1}) w=${fbox.get_width()}`);
+bp.setPosition(sButton, 0.5);
+if (lastAlign !== 0.0 || bp.w !== 1366)
+    throw new Error(`Fullscreen mismatch: align=${lastAlign}, w=${bp.w}`);
 restore();
-if (bp._reposition !== orig)
-    throw new Error('BoxPointer _reposition was not restored');
-print('OK_V119_BP');
+if (bp.setPosition !== orig || !anchorDestroyed)
+    throw new Error('BoxPointer setPosition or anchor was not cleaned up');
+print('OK_V120_ANCHOR');
 """
-        import subprocess, tempfile
         with tempfile.NamedTemporaryFile("w", suffix=".mjs", delete=False, encoding="utf-8") as tf:
             tf.write(js_code)
             tmp_mjs = tf.name
@@ -1545,7 +1545,7 @@ print('OK_V119_BP');
             out = subprocess.check_output(["gjs", "-m", tmp_mjs], text=True)
         finally:
             Path(tmp_mjs).unlink(missing_ok=True)
-        self.assertIn("OK_V119_BP", out)
+        self.assertIn("OK_V120_ANCHOR", out)
 
         usable = 860 - 84
         tile_w, gap = 94, 6

@@ -86,40 +86,79 @@ export function collectPinnedRecords(boardItems) {
     return out;
 }
 
-export function installBoxPointerPlacementHook(boxPointer, getPlacement) {
-    if (!boxPointer || typeof boxPointer._reposition !== 'function' || boxPointer._sadeemOrigReposition)
+export function installBoxPointerPlacementHook(boxPointer, getPlacement, buttonActor = null, uiGroup = null, createAnchor = null) {
+    if (!boxPointer || typeof boxPointer.setPosition !== 'function' || boxPointer._sadeemOrigSetPosition)
         return () => {};
-    const origReposition = boxPointer._reposition;
-    boxPointer._sadeemOrigReposition = origReposition;
-    boxPointer._reposition = function (allocationBox) {
-        origReposition.call(this, allocationBox);
+    const origSetPosition = boxPointer.setPosition;
+    boxPointer._sadeemOrigSetPosition = origSetPosition;
+    let anchor = null;
+    const ensureAnchor = () => {
+        if (anchor)
+            return anchor;
         try {
-            const p = getPlacement?.();
-            if (!p || !p.monitor || !allocationBox)
+            anchor = typeof createAnchor === 'function'
+                ? createAnchor()
+                : new St.Widget({ width: 1, height: 1, opacity: 0, reactive: false });
+            uiGroup?.add_child?.(anchor);
+        } catch (_e) {
+            anchor = null;
+        }
+        return anchor;
+    };
+    const syncAnchor = (srcActor) => {
+        const a = ensureAnchor();
+        const p = getPlacement?.();
+        if (!a || !p || !p.monitor)
+            return null;
+        const m = p.monitor;
+        if (p.mode === 'fullscreen') {
+            a.set_position?.(Math.floor(m.x), Math.floor(m.y));
+            a.set_size?.(1, 1);
+            return { anchor: a, alignment: 0.0, isFullscreen: true, monitor: m };
+        }
+        if (p.mode === 'board' || p.mode === 'grid' || p.mode === 'classic' || p.mode === 'compact') {
+            const ref = (srcActor && srcActor !== a) ? srcActor : buttonActor;
+            let anchorY = Math.floor(m.y + m.height - 56);
+            let anchorH = 48;
+            try {
+                if (ref && typeof ref.get_transformed_position === 'function') {
+                    const [, ty] = ref.get_transformed_position();
+                    const [, th] = typeof ref.get_transformed_size === 'function' ? ref.get_transformed_size() : [1, ref.height || 40];
+                    if (Number.isFinite(ty) && (th > 0 || ty > 0)) {
+                        anchorY = Math.round(ty);
+                        anchorH = Math.max(1, Math.round(th || 40));
+                    }
+                }
+            } catch (_e) {}
+            a.set_position?.(Math.floor(m.x + m.width / 2), anchorY);
+            a.set_size?.(1, anchorH);
+            return { anchor: a, alignment: 0.5, isFullscreen: false, monitor: m };
+        }
+        return null;
+    };
+    boxPointer.setPosition = function (sourceActor, alignment) {
+        try {
+            const res = syncAnchor(sourceActor);
+            if (res) {
+                origSetPosition.call(this, res.anchor, res.alignment);
+                if (res.isFullscreen) {
+                    this.set_position?.(Math.floor(res.monitor.x), Math.floor(res.monitor.y));
+                    this.set_size?.(res.monitor.width, Math.max(480, res.monitor.height - 84));
+                }
                 return;
-            const m = p.monitor;
-            if (p.mode === 'fullscreen') {
-                const h = Math.max(480, m.height - 84);
-                allocationBox.set_origin?.(Math.floor(m.x), Math.floor(m.y));
-                allocationBox.set_size?.(m.width, h);
-                this._xPosition = Math.floor(m.x);
-                this._yPosition = Math.floor(m.y);
-            } else if (p.mode === 'board' || p.mode === 'grid' || p.mode === 'classic' || p.mode === 'compact') {
-                const boxW = typeof allocationBox.get_width === 'function'
-                    ? allocationBox.get_width()
-                    : Math.max(0, (allocationBox.x2 || 0) - (allocationBox.x1 || 0));
-                const w = Math.max(boxW, p.menuW || 0, this.width || 0);
-                const centeredX = Math.floor(m.x + Math.max(8, (m.width - w) / 2));
-                const curY = Math.floor(allocationBox.y1 ?? this._yPosition ?? this.y ?? 0);
-                allocationBox.set_origin?.(centeredX, curY);
-                this._xPosition = centeredX;
             }
         } catch (_e) {}
+        origSetPosition.call(this, sourceActor, alignment);
     };
     return () => {
-        if (boxPointer && boxPointer._sadeemOrigReposition) {
-            boxPointer._reposition = boxPointer._sadeemOrigReposition;
-            delete boxPointer._sadeemOrigReposition;
+        if (boxPointer && boxPointer._sadeemOrigSetPosition) {
+            boxPointer.setPosition = boxPointer._sadeemOrigSetPosition;
+            delete boxPointer._sadeemOrigSetPosition;
+        }
+        if (anchor) {
+            try { anchor.get_parent?.()?.remove_child?.(anchor); } catch (_e) {}
+            try { anchor.destroy?.(); } catch (_e) {}
+            anchor = null;
         }
     };
 }
@@ -670,17 +709,9 @@ export class LayoutViewsContainer extends St.BoxLayout {
             y_expand: true,
         });
 
-        const byCat = new Map();
-        for (const rec of records) {
-            const c = classifyClassicCategory(rec);
-            if (!byCat.has(c)) byCat.set(c, []);
-            byCat.get(c).push(rec);
-        }
-
-        const catOrder = ['all', 'sadeem', 'office', 'games', 'social', 'internet', 'media', 'graphics', 'development', 'system', 'utilities'];
-        const catsBar = new St.BoxLayout({ orientation: Clutter.Orientation.HORIZONTAL, style: 'spacing: 5px; padding: 2px;', x_expand: false });
-        const catButtons = new Map();
         const appsListBox = new St.BoxLayout({ orientation: Clutter.Orientation.VERTICAL, style: 'spacing: 2px; padding: 2px 4px;', x_expand: true });
+        for (const rec of records)
+            appsListBox.add_child(this._makeAppListRow(rec, opts, 24));
         const appsScroll = new St.ScrollView({
             style_class: 'sadeem-layout-classic-scroll',
             style: 'min-width: 0px; min-height: 0px;',
@@ -694,52 +725,6 @@ export class LayoutViewsContainer extends St.BoxLayout {
         });
         appsScroll.clip_to_allocation = true;
         this._searchListHost = appsScroll;
-
-        const populateClassicCat = (catKey) => {
-            this._classicCategory = catKey;
-            for (const [k, btn] of catButtons.entries())
-                btn[k === catKey ? 'add_style_class_name' : 'remove_style_class_name']('sadeem-layout-cat-pill-active');
-            appsListBox.destroy_all_children();
-            const list = catKey === 'all' ? records : (byCat.get(catKey) || []);
-            for (const rec of list)
-                appsListBox.add_child(this._makeAppListRow(rec, opts, 24));
-        };
-
-        for (const cat of catOrder) {
-            if (cat !== 'all' && (!byCat.has(cat) || byCat.get(cat).length === 0))
-                continue;
-            const cLbl = new St.Label({ text: I18n.t(`cat_${cat}`), y_align: Clutter.ActorAlign.CENTER, reactive: false });
-            const cBtn = new St.Button({
-                style_class: 'sadeem-layout-cat-pill',
-                can_focus: true,
-                reactive: true,
-                track_hover: true,
-                style: 'min-width: 0px; padding: 5px 11px;',
-                x_expand: false,
-                child: cLbl,
-            });
-            cLbl.clutter_text.ellipsize = Pango.EllipsizeMode.NONE;
-            cBtn.connect('clicked', () => {
-                if (this._classicSearchEntry?.get_text())
-                    this._classicSearchEntry.set_text('');
-                populateClassicCat(cat);
-            });
-            catButtons.set(cat, cBtn);
-            catsBar.add_child(cBtn);
-        }
-
-        const catsScroll = new St.ScrollView({
-            style_class: 'sadeem-layout-cat-scroll',
-            style: 'min-width: 0px; min-height: 0px;',
-            overlay_scrollbars: true,
-            hscrollbar_policy: St.PolicyType.EXTERNAL,
-            vscrollbar_policy: St.PolicyType.NEVER,
-            enable_mouse_scrolling: true,
-            x_expand: true,
-            y_expand: false,
-            child: catsBar,
-        });
-        catsScroll.clip_to_allocation = true;
 
         this._classicClearIcon = new St.Icon({ icon_name: 'edit-clear-symbolic', style_class: 'sadeem-menu-search-icon', reactive: true, visible: false });
         this._classicSearchEntry = new St.Entry({
@@ -765,7 +750,6 @@ export class LayoutViewsContainer extends St.BoxLayout {
 
         appsCol.add_child(appsScroll);
         appsCol.add_child(this._classicSearchEntry);
-        populateClassicCat(byCat.has(this._classicCategory) || this._classicCategory === 'all' ? this._classicCategory : 'all');
 
         // Column 2 (End): User Card + Quick Places + Store / Settings + Power Controls
         const placesCol = new St.BoxLayout({

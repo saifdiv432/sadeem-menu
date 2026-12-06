@@ -59,7 +59,7 @@ export class SadeemPanelButton extends PanelMenu.Button {
         this.menu.actor.add_style_class_name('sadeem-popup-menu');
         if (this.menu._boxPointer) {
             this.menu._boxPointer.style = '-arrow-base: 0px; -arrow-rise: 0px; -boxpointer-gap: 6px; -arrow-border-radius: 20px;';
-            this._restoreBoxPointer = installBoxPointerPlacementHook(this.menu._boxPointer, () => (this._destroyed ? null : { mode: this._getMenuLayout(), monitor: this._getMonitorRect(), menuW: this._currentMenuW }));
+            this._restoreBoxPointer = installBoxPointerPlacementHook(this.menu._boxPointer, () => (this._destroyed ? null : { mode: this._getMenuLayout(), monitor: this._getMonitorRect(), menuW: this._currentMenuW }), this, Main.layoutManager?.uiGroup);
         }
 
         this._buildMenuContents();
@@ -188,7 +188,7 @@ export class SadeemPanelButton extends PanelMenu.Button {
         if (this._destroyed || !this.menu || !this.menu.actor) return;
         const m = this._getMonitorRect(); const mode = this._getMenuLayout();
         if (mode === 'fullscreen') { this.menu.actor.set_position?.(m.x, m.y); this.menu.actor.set_size?.(m.width, Math.max(480, m.height - 84)); }
-        else if (mode === 'board' || mode === 'grid' || mode === 'classic' || mode === 'compact') { const w = Math.max(this._currentMenuW || 0, this.menu.actor.width || 0); this.menu.actor.x = Math.round(m.x + Math.max(8, (m.width - w) / 2)); }
+        else if (mode === 'board' || mode === 'grid' || mode === 'classic' || mode === 'compact') { this.menu._boxPointer?.setPosition?.(this, 0.5); }
     }
     _getFavoriteIds() {
         try { if (!this._shellFavSettings) this._shellFavSettings = new Gio.Settings({ schema_id: 'org.gnome.shell' }); return this._shellFavSettings.get_strv('favorite-apps') || []; } catch (_e) { return []; }
@@ -257,12 +257,12 @@ export class SadeemPanelButton extends PanelMenu.Button {
         if (this._fsIdleId) GLib.source_remove(this._fsIdleId); this._fsIdleId = GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => { this._fsIdleId = null; this._syncFullscreenPlacement(); return GLib.SOURCE_REMOVE; });
         try { this.renderCurrentView(); } catch (err) { console.error('[SadeemMenu] renderCurrentView failed:', err); }
         this._scheduleIdleFocus(() => (mode === 'classic' ? this._layoutView.focusClassicSearch() : this._searchEntry?.grab_key_focus()));
-        this._seenRefreshTimerId = GLib.timeout_add(GLib.PRIORITY_DEFAULT_IDLE, 260, () => { this._seenRefreshTimerId = 0; if (!this._destroyed && this.menu?.isOpen) this._appData.refreshSeenAppsAsync().then(() => { if (this._destroyed || !this.menu) return; this.refreshStripOnly(); }).catch(() => {}); return GLib.SOURCE_REMOVE; });
+        const nowUs = GLib.get_monotonic_time(); if (nowUs - (this._lastSeenRefreshUs || 0) > 300000000) { this._lastSeenRefreshUs = nowUs; this._seenRefreshTimerId = GLib.timeout_add(GLib.PRIORITY_DEFAULT_IDLE, 260, () => { this._seenRefreshTimerId = 0; if (!this._destroyed && this.menu?.isOpen) this._appData.refreshSeenAppsAsync().then(() => { if (this._destroyed || !this.menu) return; this.refreshStripOnly(); }).catch(() => {}); return GLib.SOURCE_REMOVE; }); }
     }
 
     _onMenuClosed() {
         if (this._seenRefreshTimerId) { GLib.source_remove(this._seenRefreshTimerId); this._seenRefreshTimerId = 0; } this._dragManager?.cancel(); this._resizeOverlay?.cancel();
-        this._contextMenu.close(); this._groupModal.close(); this._hideTooltip();
+        if (this._contextMenu.isOpen) this._contextMenu.close(); if (this._groupModal.isOpen) this._groupModal.close(); this._hideTooltip();
         this._cancelSearchDebounce(); this._searchEngine.cancelPending(); this._promptBars.hideAll();
     }
 
