@@ -125,8 +125,10 @@ export function installBoxPointerPlacementHook(boxPointer, getPlacement, buttonA
                     const [, ty] = ref.get_transformed_position();
                     const [, th] = typeof ref.get_transformed_size === 'function' ? ref.get_transformed_size() : [1, ref.height || 40];
                     if (Number.isFinite(ty) && (th > 0 || ty > 0)) {
-                        anchorY = Math.round(ty);
-                        anchorH = Math.max(1, Math.round(th || 40));
+                        anchorH = Math.max(1, Math.min(80, Math.round(th || 40)));
+                        const minY = Math.floor(m.y);
+                        const maxY = Math.floor(m.y + m.height - anchorH);
+                        anchorY = Math.max(minY, Math.min(maxY, Math.round(ty)));
                     }
                 }
             } catch (_e) {}
@@ -136,6 +138,7 @@ export function installBoxPointerPlacementHook(boxPointer, getPlacement, buttonA
         }
         return null;
     };
+    ensureAnchor();
     boxPointer.setPosition = function (sourceActor, alignment) {
         try {
             const res = syncAnchor(sourceActor);
