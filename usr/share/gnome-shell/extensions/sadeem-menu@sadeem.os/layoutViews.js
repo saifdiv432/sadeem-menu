@@ -116,7 +116,7 @@ export function installBoxPointerPlacementHook(boxPointer, getPlacement, buttonA
             a.set_size?.(1, 1);
             return { anchor: a, alignment: 0.0, isFullscreen: true, monitor: m };
         }
-        if (p.mode === 'board' || p.mode === 'grid' || p.mode === 'classic' || p.mode === 'compact') {
+        if (p.mode === 'grid' || p.mode === 'compact') {
             const ref = (srcActor && srcActor !== a) ? srcActor : buttonActor;
             let anchorY = Math.floor(m.y + m.height - 56);
             let anchorH = 48;

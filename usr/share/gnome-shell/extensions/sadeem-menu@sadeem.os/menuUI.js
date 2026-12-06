@@ -47,7 +47,6 @@ export class SadeemPanelButton extends PanelMenu.Button {
         this._currentMenuW = 1140; this._currentMenuH = 680; this._currentBoardW = 0;
         this._settingSignals = []; this._ifaceSignals = [];
         try { this._prevDisabledSmart = new Set(this._settings.get_strv('disabled-smart-groups') || []); } catch (_e) { this._prevDisabledSmart = new Set(); }
-        queryLayeredPackagesAsync();
 
         const box = new St.BoxLayout({ orientation: Clutter.Orientation.HORIZONTAL, style_class: 'panel-status-menu-box' });
         box.add_child(new St.Icon({
@@ -272,6 +271,7 @@ export class SadeemPanelButton extends PanelMenu.Button {
     }
 
     _baseAppCtxOpts(allGroups) {
+        if (!this._layeredQueried) { this._layeredQueried = true; queryLayeredPackagesAsync(); }
         return { allGroups, onLaunch: (app, d) => this._launchApp(app, d), onNewWindow: app => this._launchApp(app, false, true), onUninstall: app => { this.menu.close(BoxPointer.PopupAnimation.NONE); launchUninstaller(app); } };
     }
 

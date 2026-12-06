@@ -1523,11 +1523,17 @@ const restore = installBoxPointerPlacementHook(bp, () => ({
     menuW: mode === 'classic' ? 700 : 860,
 }), sButton, fakeUiGroup, makeAnchor);
 
-for (const m of ['board', 'grid', 'classic', 'compact']) {
+for (const m of ['grid', 'compact']) {
     mode = m;
     bp.setPosition(sButton, 0.0);
     if (lastSrc === sButton || lastAlign !== 0.5 || lastSrc.x !== 683 || lastSrc.y !== 720)
         throw new Error(`Center anchor mismatch for ${m}: x=${lastSrc?.x}, y=${lastSrc?.y}, align=${lastAlign}`);
+}
+for (const m of ['board', 'classic']) {
+    mode = m;
+    bp.setPosition(sButton, 0.5);
+    if (lastSrc !== sButton)
+        throw new Error(`Expected S-button anchor for ${m}`);
 }
 mode = 'fullscreen';
 bp.setPosition(sButton, 0.5);
