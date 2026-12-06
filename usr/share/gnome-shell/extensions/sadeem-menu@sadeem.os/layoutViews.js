@@ -95,20 +95,24 @@ export function installBoxPointerPlacementHook(boxPointer, getPlacement) {
         origReposition.call(this, allocationBox);
         try {
             const p = getPlacement?.();
-            if (!p || !p.monitor)
+            if (!p || !p.monitor || !allocationBox)
                 return;
             const m = p.monitor;
             if (p.mode === 'fullscreen') {
-                this._xPosition = m.x;
-                this._yPosition = m.y;
-                this.set_position?.(m.x, m.y);
-                this.set_size?.(m.width, Math.max(480, m.height - 84));
+                const h = Math.max(480, m.height - 84);
+                allocationBox.set_origin?.(Math.floor(m.x), Math.floor(m.y));
+                allocationBox.set_size?.(m.width, h);
+                this._xPosition = Math.floor(m.x);
+                this._yPosition = Math.floor(m.y);
             } else if (p.mode === 'board' || p.mode === 'grid' || p.mode === 'classic' || p.mode === 'compact') {
-                const boxW = allocationBox ? Math.max(0, allocationBox.x2 - allocationBox.x1) : 0;
-                const w = Math.max(p.menuW || 0, this.width || 0, boxW);
-                const centeredX = Math.round(m.x + Math.max(8, (m.width - w) / 2));
+                const boxW = typeof allocationBox.get_width === 'function'
+                    ? allocationBox.get_width()
+                    : Math.max(0, (allocationBox.x2 || 0) - (allocationBox.x1 || 0));
+                const w = Math.max(boxW, p.menuW || 0, this.width || 0);
+                const centeredX = Math.floor(m.x + Math.max(8, (m.width - w) / 2));
+                const curY = Math.floor(allocationBox.y1 ?? this._yPosition ?? this.y ?? 0);
+                allocationBox.set_origin?.(centeredX, curY);
                 this._xPosition = centeredX;
-                this.x = centeredX;
             }
         } catch (_e) {}
     };

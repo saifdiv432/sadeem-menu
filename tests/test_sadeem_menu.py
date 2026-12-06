@@ -1499,11 +1499,18 @@ class TestSadeemMenuTileBoard(unittest.TestCase):
 
         js_code = hook_fn + """
 let mode = 'board';
+function makeBox(w, h) {
+    return {
+        x1: 0, y1: 0, x2: w, y2: h,
+        get_width() { return this.x2 - this.x1; },
+        get_height() { return this.y2 - this.y1; },
+        set_origin(x, y) { const bw = this.get_width(), bh = this.get_height(); this.x1 = x; this.y1 = y; this.x2 = x + bw; this.y2 = y + bh; },
+        set_size(nw, nh) { this.x2 = this.x1 + nw; this.y2 = this.y1 + nh; },
+    };
+}
 const bp = {
-    x: 0, width: 900, _xPosition: 0, _yPosition: 0,
-    set_position(x, y) { this.x = x; this.y = y; },
-    set_size(w, h) { this.width = w; this.height = h; },
-    _reposition(_box) { this._xPosition = 1750; this.x = 1750; },
+    x: 0, y: 400, width: 900, _xPosition: 0, _yPosition: 400,
+    _reposition(box) { box.set_origin(1750, 400); },
 };
 const orig = bp._reposition;
 const restore = installBoxPointerPlacementHook(bp, () => ({
@@ -1514,15 +1521,17 @@ const restore = installBoxPointerPlacementHook(bp, () => ({
 for (const m of ['board', 'grid', 'classic', 'compact']) {
     mode = m;
     bp.width = m === 'classic' ? 700 : 860;
-    bp._reposition({ x1: 0, x2: bp.width, y1: 0, y2: 540 });
-    const expected = Math.round((1920 - bp.width) / 2);
-    if (bp.x !== expected || bp._xPosition !== expected)
-        throw new Error(`Expected ${expected} for ${m}, got x=${bp.x} _xPosition=${bp._xPosition}`);
+    const box = makeBox(bp.width, 540);
+    bp._reposition(box);
+    const expected = Math.floor((1920 - bp.width) / 2);
+    if (box.x1 !== expected || box.y1 !== 400)
+        throw new Error(`Expected (${expected}, 400) for ${m}, got (${box.x1}, ${box.y1})`);
 }
 mode = 'fullscreen';
-bp._reposition({ x1: 0, x2: 1920, y1: 0, y2: 996 });
-if (bp.x !== 0 || bp.width !== 1920)
-    throw new Error(`Fullscreen mismatch: x=${bp.x}, w=${bp.width}`);
+const fbox = makeBox(800, 500);
+bp._reposition(fbox);
+if (fbox.x1 !== 0 || fbox.y1 !== 0 || fbox.get_width() !== 1920)
+    throw new Error(`Fullscreen mismatch: (${fbox.x1}, ${fbox.y1}) w=${fbox.get_width()}`);
 restore();
 if (bp._reposition !== orig)
     throw new Error('BoxPointer _reposition was not restored');
