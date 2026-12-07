@@ -1559,6 +1559,138 @@ print('OK_V120_ANCHOR');
         self.assertEqual(cols, 7)
         self.assertLessEqual(cols * tile_w + (cols - 1) * gap + 32, 860 - 60)
 
+    def test_phase1_critical_and_high_fixes(self):
+        from pathlib import Path
+        ext_dir = Path(__file__).resolve().parent.parent / "usr/share/gnome-shell/extensions/sadeem-menu@sadeem.os"
+        mu_src = (ext_dir / "menuUI.js").read_text(encoding="utf-8")
+        lv_src = (ext_dir / "layoutViews.js").read_text(encoding="utf-8")
+        rm_src = (ext_dir / "resizeManager.js").read_text(encoding="utf-8")
+        ctx_src = (ext_dir / "contextMenu.js").read_text(encoding="utf-8")
+
+        # 1. menuUI.js strict line budget & Phase 1 state fixes
+        self.assertLess(len(mu_src.splitlines()), 450)
+        m_search = re.search(r"    _onSearchChanged\(overrideText[\s\S]*?\n    \}", mu_src)
+        self.assertIsNotNone(m_search)
+        self.assertIn("this._layoutDirty = true;", m_search.group(0))
+        self.assertIn("this._activeSearchText === trimmed", m_search.group(0).split(".catch(")[1])
+
+        m_inst = re.search(r"markInstalledChanged\(\)\s*\{([\s\S]*?)\n    \}", mu_src)
+        self.assertIsNotNone(m_inst)
+        self.assertIn("this._layoutDirty = true;", m_inst.group(1))
+        self.assertIn("this._layeredQueried = false;", m_inst.group(1))
+
+        m_open = re.search(r"_onMenuOpened\(\)\s*\{([\s\S]*?)\n    \}", mu_src)
+        self.assertIsNotNone(m_open)
+        self.assertIn("wa.width", m_open.group(1))
+        self.assertIn("wa.height", m_open.group(1))
+
+        m_close = re.search(r"_onMenuClosed\(\)\s*\{([\s\S]*?)\n    \}", mu_src)
+        self.assertIsNotNone(m_close)
+        self.assertIn("this._focusIdleId", m_close.group(1))
+
+        self.assertIn("getLayoutMode: () => this._getMenuLayout()", mu_src)
+        self.assertIn("getResizeLimitsForLayout", mu_src)
+
+        # 2. layoutViews.js uses fRes.gicon || fRes.icon for file search icons
+        self.assertIn("fRes.gicon || fRes.icon", lv_src)
+        self.assertNotIn("gicon: fRes.icon", lv_src)
+
+        # 3. contextMenu.js picks booted deployment and verifies uninstaller binary
+        self.assertIn("data?.deployments?.find(d => d?.booted) || data?.deployments?.[0]", ctx_src)
+        self.assertIn("hasUninstallerBinary", ctx_src)
+        self.assertIn("GLib.FileTest.IS_EXECUTABLE", ctx_src)
+        m_can = re.search(r"export function canUninstallApp\([\s\S]*?\n\}", ctx_src)
+        self.assertIsNotNone(m_can)
+        self.assertIn("!hasUninstallerBinary()", m_can.group(0))
+
+        # 4. Live GJS checks for resizeManager grid/board limits & appData Store/Settings fixes
+        self.assertIn("getResizeLimitsForLayout", rm_src)
+        gjs_script = f"""
+        import * as ResizeMgr from 'file://{os.path.join(MENU_DIR, "resizeManager.js")}';
+        import * as AppData from 'file://{os.path.join(MENU_DIR, "appData.js")}';
+        import * as TileLayout from 'file://{os.path.join(MENU_DIR, "tileLayout.js")}';
+
+        // Resize limits match GSettings schema for grid vs board
+        const gridFull = ResizeMgr.getResizeLimitsForLayout('grid', null);
+        if (gridFull.minW !== 480 || gridFull.maxW !== 1800 || gridFull.minH !== 360 || gridFull.maxH !== 1100 ||
+            gridFull.widthKey !== 'grid-width' || gridFull.heightKey !== 'grid-height')
+            throw new Error('Grid schema bounds mismatch: ' + JSON.stringify(gridFull));
+
+        const gridWa = ResizeMgr.getResizeLimitsForLayout('grid', {{ width: 1366, height: 768 }});
+        if (gridWa.minW !== 480 || gridWa.maxW !== 1346 || gridWa.minH !== 360 || gridWa.maxH !== 748)
+            throw new Error('Grid workArea bounds mismatch: ' + JSON.stringify(gridWa));
+
+        const boardFull = ResizeMgr.getResizeLimitsForLayout('board', null);
+        if (boardFull.minW !== 440 || boardFull.maxW !== 1800 || boardFull.minH !== 380 || boardFull.maxH !== 1020 ||
+            boardFull.widthKey !== 'menu-width' || boardFull.heightKey !== 'menu-height')
+            throw new Error('Board schema bounds mismatch: ' + JSON.stringify(boardFull));
+
+        // appData: removing Store/Settings persists in excluded_apps and does not re-pin
+        const records = [
+            {{ id: 'org.sadeem.Store.desktop', name: 'Sadeem Store', categories: ['System'] }},
+            {{ id: 'org.sadeem.System.desktop', name: 'Sadeem Settings', categories: ['Settings'] }},
+            {{ id: 'org.gnome.Nautilus.desktop', name: 'Files', categories: ['System'] }},
+        ];
+        let json = AppData.mutateLayoutRemoveLooseApp('{{}}', {{
+            appId: 'org.sadeem.Store.desktop',
+            records,
+            autoCategorize: true,
+        }});
+        let model = AppData.computeTileBoardModel({{ records, layoutJson: json, autoCategorize: true }});
+        if (model.items.some(it => it.type === 'app' && it.id === 'org.sadeem.Store.desktop'))
+            throw new Error('Removed Store app was re-injected on materializeBoardConfig');
+        if (!model.config.excluded_apps.includes('org.sadeem.Store.desktop'))
+            throw new Error('Removed Store app missing from excluded_apps');
+
+        // Re-pinning clears excluded_apps
+        json = AppData.mutateLayoutPlaceBoardItem(json, {{
+            itemType: 'app',
+            itemId: 'org.sadeem.Store.desktop',
+            targetCol: 0,
+            targetRow: 0,
+            records,
+            autoCategorize: true,
+        }});
+        model = AppData.computeTileBoardModel({{ records, layoutJson: json, autoCategorize: true }});
+        if (!model.items.some(it => it.type === 'app' && it.id === 'org.sadeem.Store.desktop'))
+            throw new Error('Re-pinned Store app did not reappear');
+
+        // appData: firstFreeRow0Col skips group cards occupying Row 0 (e.g. 2x2 group at col=0, row=0)
+        const groupRow0Layout = JSON.stringify({{
+            version: 2,
+            board_initialized: true,
+            board_items: [
+                {{ type: 'group', id: 'custom_1', name: 'Custom', cardSize: '2x2', col: 0, row: 0, apps: [{{ id: 'org.gnome.Nautilus.desktop' }}] }},
+            ],
+            removed_groups: [],
+            excluded_apps: [],
+            excluded_from_group: {{}},
+            next_group_counter: 2,
+        }});
+        const row0Model = AppData.computeTileBoardModel({{ records, layoutJson: groupRow0Layout, autoCategorize: false }});
+        const storeItem = row0Model.items.find(it => it.type === 'app' && it.id === 'org.sadeem.Store.desktop');
+        const sysItem = row0Model.items.find(it => it.type === 'app' && it.id === 'org.sadeem.System.desktop');
+        if (!storeItem || !sysItem || storeItem.col < 2 || sysItem.col < 2 || storeItem.col === sysItem.col)
+            throw new Error('Row 0 group card collision detected: ' + JSON.stringify({{ storeItem, sysItem }}));
+
+        // Moving Store into a custom group must not duplicate it back as a loose row-0 app
+        const groupedStoreJson = AppData.mutateLayoutAddAppToGroupItem(groupRow0Layout, {{
+            targetGroupId: 'custom_1',
+            appId: 'org.sadeem.Store.desktop',
+            removeLoose: true,
+            records,
+            autoCategorize: false,
+        }});
+        const groupedModel = AppData.computeTileBoardModel({{ records, layoutJson: groupedStoreJson, autoCategorize: false }});
+        if (groupedModel.items.some(it => it.type === 'app' && it.id === 'org.sadeem.Store.desktop'))
+            throw new Error('Store moved into group was duplicated as loose app');
+
+        print('PHASE1_FIXES_OK');
+        """
+        res = _run_gjs_script(gjs_script)
+        self.assertEqual(res.returncode, 0, f"GJS Phase 1 test failed:\n{res.stderr}\n{res.stdout}")
+        self.assertIn("PHASE1_FIXES_OK", res.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

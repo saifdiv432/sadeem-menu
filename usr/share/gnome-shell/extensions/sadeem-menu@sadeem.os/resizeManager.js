@@ -5,6 +5,33 @@ import St from 'gi://St';
 
 import * as TileLayout from './tileLayout.js';
 
+export function getResizeLimitsForLayout(layoutMode = 'board', workArea = null) {
+    const waW = workArea?.width > 0 ? Math.round(workArea.width) : null;
+    const waH = workArea?.height > 0 ? Math.round(workArea.height) : null;
+    if (layoutMode === 'grid') {
+        const minW = 480;
+        const minH = 360;
+        return {
+            minW,
+            maxW: waW ? Math.min(1800, Math.max(minW, waW - 20)) : 1800,
+            minH,
+            maxH: waH ? Math.min(1100, Math.max(minH, waH - 20)) : 1100,
+            widthKey: 'grid-width',
+            heightKey: 'grid-height',
+        };
+    }
+    const minW = TileLayout.MIN_MENU_WIDTH;
+    const minH = TileLayout.MIN_MENU_HEIGHT;
+    return {
+        minW,
+        maxW: waW ? Math.min(TileLayout.MAX_MENU_WIDTH, Math.max(minW, waW - 20)) : TileLayout.MAX_MENU_WIDTH,
+        minH,
+        maxH: waH ? Math.min(TileLayout.MAX_MENU_HEIGHT, Math.max(minH, waH - 20)) : TileLayout.MAX_MENU_HEIGHT,
+        widthKey: 'menu-width',
+        heightKey: 'menu-height',
+    };
+}
+
 export function computeResizeHandleBounds(width, height, isRtl, edgePx = 6, cornerPx = 14, openFromTop = false) {
     const w = Math.max(0, Math.round(Number(width) || 0));
     const h = Math.max(0, Math.round(Number(height) || 0));
@@ -37,7 +64,7 @@ export class ResizeOverlay extends St.Widget {
         GObject.registerClass(this);
     }
 
-    constructor({ menuActor, rootStack, rootContainer, settings, getWorkArea, getIsTopAnchored, isRtl, isBlocked, onBeforeStart, onResizeMotion, onResizeCancelled, onCommitSize, onResizeCommitted }) {
+    constructor({ menuActor, rootStack, rootContainer, settings, getWorkArea, getIsTopAnchored, getLayoutMode, isRtl, isBlocked, onBeforeStart, onResizeMotion, onResizeCancelled, onCommitSize, onResizeCommitted }) {
         super({
             layout_manager: new Clutter.FixedLayout(),
             reactive: false,
@@ -52,6 +79,7 @@ export class ResizeOverlay extends St.Widget {
         this._settings = settings;
         this._getWorkArea = getWorkArea;
         this._getIsTopAnchored = getIsTopAnchored || (() => false);
+        this._getLayoutMode = getLayoutMode || (() => 'board');
         this._isRtl = Boolean(isRtl);
         this._openFromTop = Boolean(this._getIsTopAnchored());
         this._isBlocked = isBlocked || (() => false);
@@ -94,9 +122,10 @@ export class ResizeOverlay extends St.Widget {
         this.add_child(this._cornerHandle);
         this.set_child_above_sibling(this._cornerHandle, null);
 
+        const initLimits = getResizeLimitsForLayout(this._getLayoutMode?.());
         this.syncBounds(
-            this._settings?.get_int?.('menu-width') || TileLayout.DEFAULT_MENU_WIDTH,
-            this._settings?.get_int?.('menu-height') || TileLayout.DEFAULT_MENU_HEIGHT,
+            this._settings?.get_int?.(initLimits.widthKey) || TileLayout.DEFAULT_MENU_WIDTH,
+            this._settings?.get_int?.(initLimits.heightKey) || TileLayout.DEFAULT_MENU_HEIGHT,
         );
 
         this._bindHandle(this._topHandle, 'top');
@@ -142,9 +171,11 @@ export class ResizeOverlay extends St.Widget {
             this._onBeforeStart?.();
             const [startX, startY] = ev.get_coords();
             const [w, h] = this._rootStack.get_transformed_size();
-            const startW = Math.round(w || this._settings.get_int('menu-width'));
-            const startH = Math.round(h || this._settings.get_int('menu-height'));
             const workArea = this._getWorkArea?.() || { width: 1920, height: 1040 };
+            const layoutMode = this._getLayoutMode?.() || 'board';
+            const bounds = getResizeLimitsForLayout(layoutMode, workArea);
+            const startW = Math.round(w || this._settings.get_int(bounds.widthKey));
+            const startH = Math.round(h || this._settings.get_int(bounds.heightKey));
             const openFromTop = Boolean(this._getIsTopAnchored?.());
             this._session = {
                 edge,
@@ -156,6 +187,7 @@ export class ResizeOverlay extends St.Widget {
                 activeW: startW,
                 activeH: startH,
                 workArea,
+                bounds,
             };
             this._disconnectCapture();
             this._captureSigId = this._menuActor.connect('captured-event', (_m, e) => this._onCapturedEvent(e));
@@ -179,10 +211,7 @@ export class ResizeOverlay extends St.Widget {
         const [sx, sy] = ev.get_coords();
         const dx = sx - s.startX;
         const dy = sy - s.startY;
-        const minW = TileLayout.MIN_MENU_WIDTH;
-        const minH = TileLayout.MIN_MENU_HEIGHT;
-        const maxW = Math.min(TileLayout.MAX_MENU_WIDTH, Math.max(minW, s.workArea.width - 20));
-        const maxH = Math.min(TileLayout.MAX_MENU_HEIGHT, Math.max(minH, s.workArea.height - 20));
+        const { minW, minH, maxW, maxH } = s.bounds || getResizeLimitsForLayout(this._getLayoutMode?.(), s.workArea);
 
         if (s.edge === 'side' || s.edge === 'corner') {
             const signedDx = this._isRtl ? -dx : dx;
@@ -221,11 +250,16 @@ export class ResizeOverlay extends St.Widget {
         if (type === Clutter.EventType.BUTTON_RELEASE) {
             const finalW = s.activeW;
             const finalH = s.activeH;
+            const widthKey = s.bounds?.widthKey || 'menu-width';
+            const heightKey = s.bounds?.heightKey || 'menu-height';
             this._disconnectCapture();
             this._session = null;
             this.syncBounds(finalW, finalH);
             if (typeof this._onCommitSize === 'function') {
                 this._onCommitSize(finalW, finalH);
+            } else if (widthKey === 'grid-width') {
+                this._settings.set_int('grid-width', finalW);
+                this._settings.set_int('grid-height', finalH);
             } else {
                 this._settings.set_int('menu-width', finalW);
                 this._settings.set_int('menu-height', finalH);
@@ -263,6 +297,7 @@ export class ResizeOverlay extends St.Widget {
         this._settings = null;
         this._getWorkArea = null;
         this._getIsTopAnchored = null;
+        this._getLayoutMode = null;
         super.destroy();
     }
 }

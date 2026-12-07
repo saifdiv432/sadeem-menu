@@ -22,7 +22,17 @@ const CORE_CRITICAL_EXCLUSIONS = new Set([
     'rumman',
 ]);
 
+const UNINSTALLER_PATH = '/usr/bin/sadeem-uninstaller';
+
 let _layeredPackages = new Set();
+
+export function hasUninstallerBinary(path = UNINSTALLER_PATH) {
+    try {
+        return GLib.file_test(path, GLib.FileTest.IS_EXECUTABLE);
+    } catch (_e) {
+        return false;
+    }
+}
 
 export function resetLayeredPackages() {
     _layeredPackages = new Set();
@@ -40,7 +50,7 @@ export function queryLayeredPackagesAsync() {
                 const [ok, stdout] = obj.communicate_utf8_finish(res);
                 if (ok && stdout) {
                     const data = JSON.parse(stdout);
-                    const dep = data?.deployments?.[0];
+                    const dep = data?.deployments?.find(d => d?.booted) || data?.deployments?.[0];
                     if (dep) {
                         const req = dep['requested-packages'] || [];
                         const layered = dep['layered-packages'] || [];
@@ -100,7 +110,7 @@ function readDesktopFileText(desktopPath) {
 
 export function canUninstallApp(rec) {
     const appId = rec?.id || '';
-    if (!appId) return false;
+    if (!appId || !hasUninstallerBinary()) return false;
     try {
         const cleanId = appId.endsWith('.desktop') ? appId.slice(0, -8) : appId;
         const home = GLib.get_home_dir();
@@ -148,10 +158,10 @@ export function canUninstallApp(rec) {
 export function launchUninstaller(rec) {
     const desktopPath = resolveDesktopPath(rec);
     const target = desktopPath || rec?.id || rec?.filename;
-    if (!target)
+    if (!target || !hasUninstallerBinary())
         return false;
     try {
-        GLib.spawn_command_line_async(`/usr/bin/sadeem-uninstaller ${GLib.shell_quote(target)}`);
+        GLib.spawn_command_line_async(`${UNINSTALLER_PATH} ${GLib.shell_quote(target)}`);
         return true;
     } catch (err) {
         console.error(`[SadeemMenu] Failed launching /usr/bin/sadeem-uninstaller for ${target}: ${err}`);

@@ -775,18 +775,26 @@ function materializeBoardConfig(config, records, recordsById, autoCategorize = t
     }
 
     const firstFreeRow0Col = () => {
-        const used = new Set(
-            config.board_items
-                .filter(it => it.type === 'app' && Number(it.row) === 0 && Number.isInteger(it.col))
-                .map(it => it.col)
-        );
+        const used = new Set();
+        for (const it of config.board_items) {
+            if (!Number.isInteger(it.col) || !Number.isInteger(it.row) || it.col < 0 || it.row < 0)
+                continue;
+            const dims = TileLayout.getBoardItemDimensions(it.type, it.cardSize);
+            if (it.row <= 0 && it.row + dims.spanH > 0) {
+                for (let dc = 0; dc < dims.spanW; dc++)
+                    used.add(it.col + dc);
+            }
+        }
         let c = 0;
         while (used.has(c)) c += 1;
         return c;
     };
 
+    const inAnyGroup = (cid) => config.board_items.some(
+        it => it.type === 'group' && Array.isArray(it.apps) && it.apps.some(a => a.id === cid)
+    );
     for (const cid of [storeId, settingsId]) {
-        if (cid && !excludedGlobal.has(cid) && !config.board_items.some(it => it.type === 'app' && it.id === cid)) {
+        if (cid && !excludedGlobal.has(cid) && !config.board_items.some(it => it.type === 'app' && it.id === cid) && !inAnyGroup(cid)) {
             config.board_items.push({ type: 'app', id: cid, col: firstFreeRow0Col(), row: 0 });
         }
     }
@@ -1207,6 +1215,8 @@ export function mutateLayoutRemoveLooseApp(
     const recordsById = new Map(records.map(r => [r.id, r]));
     materializeBoardConfig(config, records, recordsById, autoCategorize, disabledSmartGroups);
     config.board_items = config.board_items.filter(it => !(it.type === 'app' && it.id === appId));
+    if (!config.excluded_apps.includes(appId))
+        config.excluded_apps.push(appId);
     return serializeLayoutConfig(config);
 }
 

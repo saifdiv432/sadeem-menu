@@ -894,7 +894,8 @@ export class LayoutViewsContainer extends St.BoxLayout {
                 const idx = this._searchResults.length;
                 this._searchResults.push({ type: 'file', fileResult: fRes });
                 const rowBox = new St.BoxLayout({ orientation: Clutter.Orientation.HORIZONTAL, style: 'spacing: 10px;', x_expand: true, y_align: Clutter.ActorAlign.CENTER, reactive: false });
-                if (fRes.icon) rowBox.add_child(new St.Icon({ gicon: fRes.icon, icon_size: 24, y_align: Clutter.ActorAlign.CENTER, reactive: false }));
+                const fIcon = fRes.gicon || fRes.icon;
+                if (fIcon) rowBox.add_child(new St.Icon({ gicon: fIcon, icon_size: 24, y_align: Clutter.ActorAlign.CENTER, reactive: false }));
                 rowBox.add_child(new St.Label({ text: fRes.name || '', x_expand: true, y_align: Clutter.ActorAlign.CENTER, reactive: false }));
                 const fBtn = new St.Button({
                     style_class: 'sadeem-menu-search-row-item',
