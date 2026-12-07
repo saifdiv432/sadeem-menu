@@ -542,6 +542,11 @@
     text-align: center;
 }
 
+.sadeem-surface-light .sadeem-empty-group-dropzone {
+    border: 1px dashed rgba(0, 0, 0, 0.18);
+    background-color: rgba(0, 0, 0, 0.03);
+}
+
 /* ---------------- Compact 1x1 Loose App Tiles (Transparent at rest) ---------------- */
 .sadeem-tile-btn {
     border-radius: 14px;
@@ -708,11 +713,19 @@
     background-color: rgba(255, 255, 255, 0.09);
 }
 
+.sadeem-surface-light .sadeem-context-sep {
+    background-color: rgba(0, 0, 0, 0.09);
+}
+
 .sadeem-context-sub-box {
     padding: 2px 8px 4px 8px;
     spacing: 4px;
     background-color: rgba(255, 255, 255, 0.04);
     border-radius: 10px;
+}
+
+.sadeem-surface-light .sadeem-context-sub-box {
+    background-color: rgba(0, 0, 0, 0.04);
 }
 
 .sadeem-context-size-chip {
@@ -722,6 +735,11 @@
     font-size: 8.5pt;
     background-color: rgba(255, 255, 255, 0.07);
     border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.sadeem-surface-light .sadeem-context-size-chip {
+    background-color: rgba(0, 0, 0, 0.05);
+    border: 1px solid rgba(0, 0, 0, 0.08);
 }
 
 .sadeem-context-size-chip:hover {
@@ -832,6 +850,11 @@
     spacing: 8px;
 }
 
+.sadeem-surface-light .sadeem-menu-prompt-bar {
+    background-color: rgba(0, 0, 0, 0.04);
+    border: 1px solid rgba(0, 0, 0, 0.08);
+}
+
 .sadeem-menu-confirm-bar {
     background-color: rgba(192, 28, 40, 0.16);
     border: 1px solid rgba(192, 28, 40, 0.36);
@@ -898,6 +921,11 @@
     padding: 6px 10px;
     background-color: rgba(255, 255, 255, 0.065);
     border: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.sadeem-surface-light .sadeem-menu-power-btn {
+    background-color: rgba(0, 0, 0, 0.045);
+    border: 1px solid rgba(0, 0, 0, 0.06);
 }
 
 .sadeem-menu-power-btn:hover,

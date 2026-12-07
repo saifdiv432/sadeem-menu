@@ -31,16 +31,18 @@ function getAppGicon(appRecord) {
     return Gio.Icon.new_for_string('application-x-executable');
 }
 
-function normalizeLetterBucket(name) {
+export function normalizeLetterBucket(name) {
     const ch = (name || '#').trim().charAt(0).toUpperCase() || '#';
     if (/[0-9]/.test(ch))
         return '0-9';
-    if (ch === 'ا' || ch === 'إ' || ch === 'آ')
+    if (ch === 'ا' || ch === 'إ' || ch === 'آ' || ch === 'ٱ' || ch === 'ء')
         return 'أ';
+    if (ch === 'ؤ')
+        return 'و';
+    if (ch === 'ئ' || ch === 'ى')
+        return 'ي';
     if (ch === 'ة')
         return 'ت';
-    if (ch === 'ى')
-        return 'ي';
     if (/[A-Z]/.test(ch) || /[\u0621-\u064A]/.test(ch))
         return ch;
     return '#';

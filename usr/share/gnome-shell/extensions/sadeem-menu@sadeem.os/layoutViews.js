@@ -281,6 +281,7 @@ export class LayoutViewsContainer extends St.BoxLayout {
         this._classicSearchEntry = null;
         this._classicClearIcon = null;
         this._searchListHost = null;
+        this._searchScroll = null;
         this._searchResults = [];
         this._searchButtons = [];
         this._selectedSearchIndex = -1;
@@ -292,6 +293,7 @@ export class LayoutViewsContainer extends St.BoxLayout {
     resetTransientState() {
         this._compactAllApps = false;
         this._classicCategory = 'all';
+        this._searchScroll = null;
         try {
             if (this._classicSearchEntry?.get_stage?.() && this._classicSearchEntry.get_text()) {
                 this._suppressClassicSearchSig = true;
@@ -852,7 +854,10 @@ export class LayoutViewsContainer extends St.BoxLayout {
                 const itemInner = new St.BoxLayout({ orientation: Clutter.Orientation.HORIZONTAL, style: 'spacing: 10px;', x_expand: true, y_align: Clutter.ActorAlign.CENTER, reactive: false });
                 itemInner.add_child(new St.Icon({ gicon: getAppGicon(rec), icon_size: 28, y_align: Clutter.ActorAlign.CENTER, reactive: false }));
                 const txtCol = new St.BoxLayout({ orientation: Clutter.Orientation.VERTICAL, x_expand: true, y_align: Clutter.ActorAlign.CENTER, reactive: false });
-                txtCol.add_child(new St.Label({ text: rec.name, y_align: Clutter.ActorAlign.CENTER, reactive: false }));
+                const titleLbl = new St.Label({ text: rec.name, y_align: Clutter.ActorAlign.CENTER, reactive: false });
+                titleLbl.clutter_text.ellipsize = Pango.EllipsizeMode.END;
+                titleLbl.clutter_text.single_line_mode = true;
+                txtCol.add_child(titleLbl);
                 if (rec.description) {
                     const desc = new St.Label({ text: rec.description, style_class: 'sadeem-menu-search-desc', reactive: false });
                     desc.clutter_text.ellipsize = Pango.EllipsizeMode.END;
@@ -896,7 +901,10 @@ export class LayoutViewsContainer extends St.BoxLayout {
                 const rowBox = new St.BoxLayout({ orientation: Clutter.Orientation.HORIZONTAL, style: 'spacing: 10px;', x_expand: true, y_align: Clutter.ActorAlign.CENTER, reactive: false });
                 const fIcon = fRes.gicon || fRes.icon;
                 if (fIcon) rowBox.add_child(new St.Icon({ gicon: fIcon, icon_size: 24, y_align: Clutter.ActorAlign.CENTER, reactive: false }));
-                rowBox.add_child(new St.Label({ text: fRes.name || '', x_expand: true, y_align: Clutter.ActorAlign.CENTER, reactive: false }));
+                const fileLbl = new St.Label({ text: fRes.name || '', x_expand: true, y_align: Clutter.ActorAlign.CENTER, reactive: false });
+                fileLbl.clutter_text.ellipsize = Pango.EllipsizeMode.END;
+                fileLbl.clutter_text.single_line_mode = true;
+                rowBox.add_child(fileLbl);
                 const fBtn = new St.Button({
                     style_class: 'sadeem-menu-search-row-item',
                     button_mask: St.ButtonMask.PRIMARY,
@@ -917,6 +925,7 @@ export class LayoutViewsContainer extends St.BoxLayout {
         }
 
         if (this._layoutMode === 'classic' && this._searchListHost) {
+            this._searchScroll = this._searchListHost;
             this._searchListHost.set_child(resultsBox);
             return;
         }
@@ -936,6 +945,7 @@ export class LayoutViewsContainer extends St.BoxLayout {
             child: resultsBox,
         });
         scroll.clip_to_allocation = true;
+        this._searchScroll = scroll;
         this.add_child(scroll);
     }
 
@@ -943,8 +953,21 @@ export class LayoutViewsContainer extends St.BoxLayout {
         if (this._selectedSearchIndex >= 0 && this._searchButtons[this._selectedSearchIndex])
             this._searchButtons[this._selectedSearchIndex].remove_style_class_name('sadeem-menu-result-selected');
         this._selectedSearchIndex = idx;
-        if (idx >= 0 && this._searchButtons[idx])
-            this._searchButtons[idx].add_style_class_name('sadeem-menu-result-selected');
+        const activeBtn = idx >= 0 ? this._searchButtons[idx] : null;
+        if (activeBtn) {
+            activeBtn.add_style_class_name('sadeem-menu-result-selected');
+            try {
+                const sv = (this._layoutMode === 'classic' && this._searchListHost) ? this._searchListHost : this._searchScroll;
+                const adj = sv?.vadjustment;
+                const box = activeBtn.get_allocation_box?.();
+                if (adj && box) {
+                    if (box.y1 < adj.value)
+                        adj.value = box.y1;
+                    else if (box.y2 > adj.value + adj.page_size)
+                        adj.value = Math.max(0, box.y2 - adj.page_size);
+                }
+            } catch (_e) {}
+        }
     }
 
     moveSearchSelection(delta) {

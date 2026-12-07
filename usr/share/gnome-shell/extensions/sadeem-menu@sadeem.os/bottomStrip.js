@@ -1,6 +1,7 @@
 // bottomStrip.js - Fixed-size Most Used / Recently Installed chips + Clean Footer Bar
 import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
+import GLib from 'gi://GLib';
 import GObject from 'gi://GObject';
 import Pango from 'gi://Pango';
 import St from 'gi://St';
@@ -131,8 +132,37 @@ export class BottomStripView extends St.BoxLayout {
         this._footer.add_child(this._powerBox);
 
         this._hasStripContent = false;
+        this._rtlScrollIdleId = null;
         this.add_child(this._stripScroll);
         this.add_child(this._footer);
+    }
+
+    _clearRtlScrollIdle() {
+        if (this._rtlScrollIdleId) {
+            GLib.source_remove(this._rtlScrollIdleId);
+            this._rtlScrollIdleId = null;
+        }
+    }
+
+    _anchorStripRtl() {
+        this._clearRtlScrollIdle();
+        const isRtl = this.get_text_direction?.() === Clutter.TextDirection.RTL || I18n.isRtl();
+        if (!isRtl)
+            return;
+        this._rtlScrollIdleId = GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
+            this._rtlScrollIdleId = null;
+            try {
+                const hAdj = this._stripScroll?.hadjustment;
+                if (hAdj && hAdj.upper > hAdj.page_size)
+                    hAdj.value = TileLayout.computeRtlAnchoredScrollValue(hAdj.upper, hAdj.page_size, 0, hAdj.lower);
+            } catch (_e) {}
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    destroy() {
+        this._clearRtlScrollIdle();
+        super.destroy();
     }
 
     get hasStripContent() {
@@ -164,6 +194,7 @@ export class BottomStripView extends St.BoxLayout {
             this._stripContainer.add_child(this._buildHalf(I18n.t('section_most_used'), mostUsed, mostLimit, onLaunchApp, onAppContext, dragManager));
         if (recentApps.length > 0)
             this._stripContainer.add_child(this._buildHalf(I18n.t('section_recently_installed'), recentApps, recentLimit, onLaunchApp, onAppContext, dragManager));
+        this._anchorStripRtl();
     }
 
     _buildHalf(titleText, apps, maxCount = 3, onLaunchApp, onAppContext, dragManager = null) {

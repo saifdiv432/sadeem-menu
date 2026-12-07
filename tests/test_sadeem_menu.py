@@ -1691,6 +1691,102 @@ print('OK_V120_ANCHOR');
         self.assertEqual(res.returncode, 0, f"GJS Phase 1 test failed:\n{res.stderr}\n{res.stdout}")
         self.assertIn("PHASE1_FIXES_OK", res.stdout)
 
+    def test_phase2_search_arabic_rtl_and_light_surface_fixes(self):
+        from pathlib import Path
+        ext_dir = Path(__file__).resolve().parent.parent / "usr/share/gnome-shell/extensions/sadeem-menu@sadeem.os"
+        mu_src = (ext_dir / "menuUI.js").read_text(encoding="utf-8")
+        lv_src = (ext_dir / "layoutViews.js").read_text(encoding="utf-8")
+        bs_src = (ext_dir / "bottomStrip.js").read_text(encoding="utf-8")
+        css_src = (ext_dir / "stylesheet.css").read_text(encoding="utf-8")
+
+        # 1. layoutViews.js: ellipsize & single_line_mode for app & file labels + vadjustment scroll
+        m_rsearch = re.search(r"    renderSearch\([\s\S]*?\n    \}", lv_src)
+        self.assertIsNotNone(m_rsearch)
+        self.assertGreaterEqual(m_rsearch.group(0).count("Pango.EllipsizeMode.END"), 3)
+        self.assertGreaterEqual(m_rsearch.group(0).count("single_line_mode = true"), 3)
+        m_sel = re.search(r"    _setSelectedSearchIndex\([\s\S]*?\n    \}", lv_src)
+        self.assertIsNotNone(m_sel)
+        self.assertIn("vadjustment", m_sel.group(0))
+        self.assertIn("adj.value", m_sel.group(0))
+
+        # 2. menuUI.js: < 450 lines, clear _searchEntry on menu-layout change, watch favorite-apps
+        self.assertLess(len(mu_src.splitlines()), 450)
+        self.assertIn("if (k === 'menu-layout')", mu_src)
+        self.assertIn("this._searchEntry?.get_text()) this._searchEntry.set_text('')", mu_src)
+        self.assertIn("changed::favorite-apps", mu_src)
+        self.assertIn("this._shellFavSettings.disconnect(this._favSigId)", mu_src)
+
+        # 3. bottomStrip.js: RTL scroll anchoring + cleanup
+        self.assertIn("_anchorStripRtl", bs_src)
+        self.assertIn("computeRtlAnchoredScrollValue", bs_src)
+        self.assertIn("_clearRtlScrollIdle", bs_src)
+
+        # 4. stylesheet.css: light-surface overrides for transparent-white elements
+        for cls in [
+            ".sadeem-empty-group-dropzone",
+            ".sadeem-context-sep",
+            ".sadeem-context-sub-box",
+            ".sadeem-context-size-chip",
+            ".sadeem-menu-prompt-bar",
+            ".sadeem-menu-power-btn",
+        ]:
+            self.assertIn(f".sadeem-surface-light {cls}", css_src)
+
+        # 5. Live GJS checks for Arabic normalization in sidebarView & searchEngine + XBEL merge
+        gjs_script = f"""
+        import * as Sidebar from 'file://{os.path.join(MENU_DIR, "sidebarView.js")}';
+        import * as SearchEngine from 'file://{os.path.join(MENU_DIR, "searchEngine.js")}';
+
+        if (Sidebar.normalizeLetterBucket('ٱلبرنامج') !== 'أ')
+            throw new Error('Alef wasla bucket mismatch');
+        if (Sidebar.normalizeLetterBucket('ءشي') !== 'أ')
+            throw new Error('Standalone hamza bucket mismatch');
+        if (Sidebar.normalizeLetterBucket('ؤمن') !== 'و')
+            throw new Error('Waw hamza bucket mismatch');
+        if (Sidebar.normalizeLetterBucket('ئيم') !== 'ي')
+            throw new Error('Yeh hamza bucket mismatch');
+
+        if (SearchEngine.normalizeSearchText('سؤال') !== 'سوال')
+            throw new Error('normalizeSearchText failed on ؤ');
+        if (SearchEngine.normalizeSearchText('طائرة') !== 'طايره')
+            throw new Error('normalizeSearchText failed on ئ/ة');
+        if (SearchEngine.normalizeSearchText('قراءة') !== SearchEngine.normalizeSearchText('قراة'))
+            throw new Error('normalizeSearchText failed on ء');
+
+        const recs = [
+            {{ id: 'calc.desktop', name: 'حاسبة', description: 'آلة حاسبة' }},
+            {{ id: 'q.desktop', name: 'سؤال وجواب', description: '' }},
+            {{ id: 'addr.desktop', name: 'العنوان الرئيسي', description: '' }},
+        ];
+        const calcRes = SearchEngine.searchAppRecords(recs, 'الحاسبة', 10);
+        if (calcRes.length !== 1 || calcRes[0].id !== 'calc.desktop')
+            throw new Error('Definite article ال search failed: ' + JSON.stringify(calcRes));
+
+        const qRes = SearchEngine.searchAppRecords(recs, 'سوال', 10);
+        if (qRes.length !== 1 || qRes[0].id !== 'q.desktop')
+            throw new Error('Hamza variant search failed: ' + JSON.stringify(qRes));
+
+        const falsePos = SearchEngine.searchAppRecords(recs, 'ألوان', 10);
+        if (falsePos.length !== 0)
+            throw new Error('Definite article search caused false positive: ' + JSON.stringify(falsePos));
+
+        const merged = SearchEngine.mergeFileSearchResults(
+            [{{ uri: 'file:///home/u/doc.pdf', id: 'file:///home/u/doc.pdf', name: 'doc.pdf', source: 'nautilus' }}],
+            [
+                {{ uri: 'file:///home/u/doc.pdf', id: 'file:///home/u/doc.pdf', name: 'doc.pdf', source: 'recent' }},
+                {{ uri: 'file:///home/u/notes.txt', id: 'file:///home/u/notes.txt', name: 'notes.txt', source: 'recent' }},
+            ],
+            6
+        );
+        if (merged.length !== 2 || merged[0].source !== 'nautilus' || merged[1].name !== 'notes.txt')
+            throw new Error('mergeFileSearchResults deduplication mismatch: ' + JSON.stringify(merged));
+
+        print('PHASE2_FIXES_OK');
+        """
+        res = _run_gjs_script(gjs_script)
+        self.assertEqual(res.returncode, 0, f"GJS Phase 2 test failed:\n{res.stderr}\n{res.stdout}")
+        self.assertIn("PHASE2_FIXES_OK", res.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

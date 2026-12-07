@@ -45,7 +45,7 @@ export class SadeemPanelButton extends PanelMenu.Button {
         this._sidebarVisible = this._settings.get_boolean('show-all-apps-sidebar'); this._shellFavSettings = null;
         this._appliedMenuW = 0; this._appliedMenuH = 0; this._suppressResizeSettings = false;
         this._currentMenuW = 1140; this._currentMenuH = 680; this._currentBoardW = 0;
-        this._settingSignals = []; this._ifaceSignals = [];
+        this._settingSignals = []; this._ifaceSignals = []; this._favSigId = 0;
         try { this._prevDisabledSmart = new Set(this._settings.get_strv('disabled-smart-groups') || []); } catch (_e) { this._prevDisabledSmart = new Set(); }
 
         const box = new St.BoxLayout({ orientation: Clutter.Orientation.HORIZONTAL, style_class: 'panel-status-menu-box' });
@@ -131,7 +131,7 @@ export class SadeemPanelButton extends PanelMenu.Button {
         for (const k of ['menu-layout', 'icon-size-level', 'show-all-apps-sidebar', 'show-most-used', 'show-recently-installed', 'most-used-count', 'recently-installed-count', 'bottom-section-count', 'auto-categorize', 'disabled-smart-groups', 'layout-config', 'menu-width', 'menu-height', 'grid-width', 'grid-height']) {
             this._settingSignals.push(this._settings.connect(`changed::${k}`, () => {
                 if (k === 'disabled-smart-groups') this._syncRestoredSmartGroups();
-                if (k === 'menu-layout') { this._viewMode = 'home'; this._activeSearchText = ''; this._sidebarDirty = true; this._layoutView?.resetTransientState(); }
+                if (k === 'menu-layout') { this._viewMode = 'home'; this._activeSearchText = ''; this._sidebarDirty = true; this._layoutView?.resetTransientState(); if (this._searchEntry?.get_text()) this._searchEntry.set_text(''); }
                 if (['menu-layout', 'icon-size-level', 'auto-categorize', 'disabled-smart-groups', 'layout-config', 'show-all-apps-sidebar'].includes(k)) this._boardDirty = true;
                 if (k === 'show-all-apps-sidebar') this._sidebarDirty = true;
                 if (['show-most-used', 'show-recently-installed', 'most-used-count', 'recently-installed-count', 'bottom-section-count'].includes(k)) this._stripKey = '';
@@ -148,6 +148,7 @@ export class SadeemPanelButton extends PanelMenu.Button {
             for (const k of ['color-scheme', 'gtk-theme'])
                 this._ifaceSignals.push(this._ifaceSettings.connect(`changed::${k}`, () => this._syncTheme()));
         } catch (_e) {}
+        try { this._shellFavSettings = new Gio.Settings({ schema_id: 'org.gnome.shell' }); this._favSigId = this._shellFavSettings.connect('changed::favorite-apps', () => { this._layoutDirty = true; if (this.menu?.isOpen && this._getMenuLayout() !== 'board') this.renderCurrentView(); }); } catch (_e) {}
     }
 
     _commitResizedDimensions(w, h) {
@@ -438,12 +439,11 @@ export class SadeemPanelButton extends PanelMenu.Button {
         if (this._destroyed) return;
         this._destroyed = true; this._onMenuClosed();
         this._dragManager?.destroy(); this._dragManager = null; this._resizeOverlay = null;
-        if (this._focusIdleId) { GLib.source_remove(this._focusIdleId); this._focusIdleId = null; }
-        if (this._fsIdleId) { GLib.source_remove(this._fsIdleId); this._fsIdleId = null; } this._restoreBoxPointer?.(); this._restoreBoxPointer = null;
-        if (this._openStateSigId) { try { this.menu.disconnect(this._openStateSigId); } catch (_e) {} this._openStateSigId = null; }
-        if (this._keyPressSigId) { try { this.menu.actor.disconnect(this._keyPressSigId); } catch (_e) {} this._keyPressSigId = null; }
+        if (this._focusIdleId) { GLib.source_remove(this._focusIdleId); this._focusIdleId = null; } if (this._fsIdleId) { GLib.source_remove(this._fsIdleId); this._fsIdleId = null; } this._restoreBoxPointer?.(); this._restoreBoxPointer = null;
+        if (this._openStateSigId) { try { this.menu.disconnect(this._openStateSigId); } catch (_e) {} this._openStateSigId = null; } if (this._keyPressSigId) { try { this.menu.actor.disconnect(this._keyPressSigId); } catch (_e) {} this._keyPressSigId = null; }
         for (const id of this._settingSignals) { try { this._settings.disconnect(id); } catch (_e) {} }
         if (this._ifaceSettings) { for (const id of this._ifaceSignals) { try { this._ifaceSettings.disconnect(id); } catch (_e) {} } this._ifaceSettings = null; }
+        if (this._shellFavSettings) { if (this._favSigId) { try { this._shellFavSettings.disconnect(this._favSigId); } catch (_e) {} this._favSigId = 0; } this._shellFavSettings = null; }
         this._settingSignals = []; this._ifaceSignals = []; this._onOpenExtensionPrefs = null; super.destroy();
     }
 }

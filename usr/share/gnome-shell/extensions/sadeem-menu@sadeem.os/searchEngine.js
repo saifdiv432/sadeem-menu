@@ -14,7 +14,7 @@ try {
 /**
  * Normalize Unicode text cleanly across all scripts without mangling non-Latin alphabets:
  * - Removes Arabic harakat, Quranic marks, and tatweel
- * - Normalizes Arabic letters: أ إ آ ٱ -> ا , ة -> ه , ى -> ي
+ * - Normalizes Arabic letters: أ إ آ ٱ -> ا , ة -> ه , ى -> ي , ؤ -> و , ئ -> ي , removes ء
  * - Strips combining accents from Latin characters via NFD (e.g., é -> e)
  * - Preserves Cyrillic, CJK, symbols, numbers, and punctuation cleanly
  */
@@ -28,7 +28,9 @@ export function normalizeSearchText(input) {
         // Normalize common Arabic orthographic variants
         .replace(/[أإآٱ]/g, 'ا')
         .replace(/ة/g, 'ه')
-        .replace(/ى/g, 'ي');
+        .replace(/[ىئ]/g, 'ي')
+        .replace(/ؤ/g, 'و')
+        .replace(/ء/g, '');
 
     // Decompose and remove combining marks ONLY on Latin characters so Cyrillic/Arabic stays faithful
     text = text.replace(/[\u00C0-\u024F\u1E00-\u1EFFA-Za-z][\u0300-\u036F]*/g, seg =>
@@ -48,6 +50,29 @@ function splitWords(normalizedStr) {
     if (!normalizedStr)
         return [];
     return normalizedStr.split(/[\s\-_./:()[\]]+/).filter(Boolean);
+}
+
+function stripArabicDefiniteArticle(term) {
+    if (typeof term === 'string' && /^ال[\u0621-\u064A]{2,}/.test(term))
+        return term.slice(2);
+    return null;
+}
+
+function normalizedTextMatchesTerm(normText, textWords, term) {
+    if (normText.includes(term))
+        return true;
+    const bare = stripArabicDefiniteArticle(term);
+    if (!bare)
+        return false;
+    return textWords.some(w => w.startsWith(bare) || (w.startsWith('ال') && w.slice(2).startsWith(bare)));
+}
+
+function wordMatchesArabicAware(word, term) {
+    if (word.startsWith(term))
+        return true;
+    const bareTerm = stripArabicDefiniteArticle(term) || term;
+    const bareWord = stripArabicDefiniteArticle(word) || word;
+    return bareWord.startsWith(bareTerm);
 }
 
 /**
@@ -73,22 +98,26 @@ export function searchAppRecords(records, rawQuery, limit = 15) {
         const idNorm = normalizeSearchText(rec.id || '');
 
         const combined = `${nameNorm} ${origNorm} ${kwNorm} ${execNorm} ${idNorm} ${descNorm}`;
-        if (!terms.every(term => combined.includes(term)))
+        const combinedWords = splitWords(combined);
+        if (!terms.every(term => normalizedTextMatchesTerm(combined, combinedWords, term)))
             continue;
 
         let score = 0;
         const primaryWords = [...splitWords(nameNorm), ...splitWords(origNorm)];
+        const nameWords = splitWords(nameNorm);
+        const origWords = splitWords(origNorm);
+        const normQueryBare = stripArabicDefiniteArticle(normQuery);
 
-        if (nameNorm === normQuery || origNorm === normQuery)
+        if (nameNorm === normQuery || origNorm === normQuery || (normQueryBare && (nameNorm === normQueryBare || origNorm === normQueryBare)))
             score += 1000;
-        else if (nameNorm.startsWith(normQuery) || origNorm.startsWith(normQuery))
+        else if (nameNorm.startsWith(normQuery) || origNorm.startsWith(normQuery) || (normQueryBare && (nameNorm.startsWith(normQueryBare) || origNorm.startsWith(normQueryBare))))
             score += 600;
-        else if (terms.every(term => primaryWords.some(w => w.startsWith(term))))
+        else if (terms.every(term => primaryWords.some(w => wordMatchesArabicAware(w, term))))
             score += 400;
         else if (nameNorm.includes(normQuery) || origNorm.includes(normQuery))
             score += 260;
 
-        if (terms.every(term => nameNorm.includes(term) || origNorm.includes(term)))
+        if (terms.every(term => normalizedTextMatchesTerm(nameNorm, nameWords, term) || normalizedTextMatchesTerm(origNorm, origWords, term)))
             score += 180;
         if (terms.some(term => kwNorm.includes(term) || execNorm.includes(term) || idNorm.includes(term)))
             score += 90;
@@ -121,7 +150,8 @@ export function filterBookmarkUris(uris, bookmarkFile, terms, maxCount = 6) {
         } catch (_e) {}
 
         const normUri = normalizeSearchText(decoded);
-        if (!terms.every(term => normUri.includes(term)))
+        const uriWords = splitWords(normUri);
+        if (!terms.every(term => normalizedTextMatchesTerm(normUri, uriWords, term)))
             continue;
 
         let displayName = '';
@@ -156,6 +186,30 @@ export function filterBookmarkUris(uris, bookmarkFile, terms, maxCount = 6) {
             break;
     }
     return matches;
+}
+
+export function mergeFileSearchResults(primaryResults = [], secondaryResults = [], maxResults = 6) {
+    const merged = [];
+    const seen = new Set();
+    const keyOf = (item) => {
+        const raw = item?.uri || item?.id || item?.name || '';
+        let decoded = raw;
+        try { decoded = decodeURIComponent(raw); } catch (_e) {}
+        return normalizeSearchText(decoded) || String(item?.name || '').trim().toLowerCase();
+    };
+    for (const list of [primaryResults, secondaryResults]) {
+        if (!Array.isArray(list)) continue;
+        for (const item of list) {
+            if (!item) continue;
+            const k = keyOf(item);
+            if (!k || seen.has(k)) continue;
+            seen.add(k);
+            merged.push(item);
+            if (merged.length >= maxResults)
+                return merged;
+        }
+    }
+    return merged;
 }
 
 export class SearchEngine {
@@ -195,13 +249,13 @@ export class SearchEngine {
             const nautilusResults = await this._queryNautilusAsync(terms, cancellable, maxResults);
             if (cancellable.is_cancelled() || this._destroyed)
                 return [];
-            if (nautilusResults.length > 0)
-                return nautilusResults;
+            if (nautilusResults.length >= maxResults)
+                return nautilusResults.slice(0, maxResults);
 
             const recentResults = await this._queryRecentFilesAsync(normTerms, cancellable, maxResults);
             if (cancellable.is_cancelled() || this._destroyed)
                 return [];
-            return recentResults;
+            return mergeFileSearchResults(nautilusResults, recentResults, maxResults);
         } finally {
             if (this._activeCancellable === cancellable)
                 this._activeCancellable = null;
