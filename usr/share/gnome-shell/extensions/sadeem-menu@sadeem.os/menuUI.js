@@ -29,7 +29,7 @@ export class SadeemPanelButton extends PanelMenu.Button {
     }
 
     constructor({ settings, appData, searchEngine, onOpenExtensionPrefs }) {
-        super(0.5, I18n.t('menu_title'), false);
+        super(0.0, I18n.t('menu_title'), false);
         this.add_style_class_name('sadeem-menu-panel-button');
 
         this._isRtl = I18n.isRtl();
@@ -58,7 +58,7 @@ export class SadeemPanelButton extends PanelMenu.Button {
         this.menu.actor.add_style_class_name('sadeem-popup-menu');
         if (this.menu._boxPointer) {
             this.menu._boxPointer.style = '-arrow-base: 0px; -arrow-rise: 0px; -boxpointer-gap: 6px; -arrow-border-radius: 20px;';
-            this._restoreBoxPointer = installBoxPointerPlacementHook(this.menu._boxPointer, () => (this._destroyed ? null : { mode: this._getMenuLayout(), monitor: this._getMonitorRect(), menuW: this._currentMenuW }), this, Main.layoutManager?.uiGroup);
+            this._restoreBoxPointer = installBoxPointerPlacementHook(this.menu._boxPointer, () => (this._destroyed ? null : { mode: this._getMenuLayout(), monitor: this._getMonitorRect(), menuW: this._currentMenuW, isRtl: this._isRtl }), this, Main.layoutManager?.uiGroup);
         }
 
         this._buildMenuContents();
@@ -108,7 +108,7 @@ export class SadeemPanelButton extends PanelMenu.Button {
         this._bottomStrip = new BottomStripView({ onNewGroup: () => this._openNewGroupBar(), onOpenSettings: () => { this.menu.close(); this._onOpenExtensionPrefs?.(); }, onPowerAction: () => this.menu.close(), onShowTooltip: (a, t) => this._showTooltip(a, t), onHideTooltip: target => this._hideTooltip(target) });
         this._rootContainer.add_child(this._bottomStrip);
 
-        this._resizeOverlay = new ResizeOverlay({ menuActor: this.menu.actor, rootStack: this._menuRootStack, rootContainer: this._rootContainer, settings: this._settings, getWorkArea: () => this._getWorkArea(), getIsTopAnchored: () => (this.menu?._boxPointer?._arrowSide ?? this.menu?._arrowSide) === St.Side.TOP, getLayoutMode: () => this._getMenuLayout(), isRtl: this._isRtl, isBlocked: () => this._groupModal.isOpen || this._contextMenu.isOpen || this._dragManager?.isDragging || !this._canResizeLayout(), onBeforeStart: () => { this._hideTooltip(); this._contextMenu.close(); this._boardView?.beginResizeAnchor(); }, onResizeMotion: (w, h) => { this._appliedMenuW = w; this._appliedMenuH = h; this._boardView?.syncResizeAnchor(); }, onResizeCancelled: () => { this._boardView?.endResizeAnchor(); }, onCommitSize: (w, h) => this._commitResizedDimensions(w, h), onResizeCommitted: () => { this._boardView?.endResizeAnchor(); this._lastOpenGeomKey = ''; this._boardDirty = true; this._layoutDirty = true; this._applyGeometry(); this.renderCurrentView(); } });
+        this._resizeOverlay = new ResizeOverlay({ menuActor: this.menu.actor, rootStack: this._menuRootStack, rootContainer: this._rootContainer, settings: this._settings, getWorkArea: () => this._getWorkArea(), getIsTopAnchored: () => (this.menu?._boxPointer?._arrowSide ?? this.menu?._arrowSide) === St.Side.TOP, getLayoutMode: () => this._getMenuLayout(), isRtl: this._isRtl, isBlocked: () => this._groupModal.isOpen || this._contextMenu.isOpen || this._dragManager?.isDragging || !this._canResizeLayout(), onBeforeStart: () => { this._hideTooltip(); this._contextMenu.close(); this._boardView?.beginResizeAnchor(); }, onResizeMotion: (w, h) => { this._appliedMenuW = w; this._appliedMenuH = h; this._currentMenuW = w; this._currentMenuH = h; this._syncFullscreenPlacement(); this._boardView?.syncResizeAnchor(); }, onResizeCancelled: () => { this._boardView?.endResizeAnchor(); }, onCommitSize: (w, h) => this._commitResizedDimensions(w, h), onResizeCommitted: () => { this._boardView?.endResizeAnchor(); this._lastOpenGeomKey = ''; this._boardDirty = true; this._layoutDirty = true; this._applyGeometry(); this.renderCurrentView(); } });
         this._groupModal = new GroupModalOverlay();
         this._dragOverlayLayer = new St.Widget({ layout_manager: new Clutter.FixedLayout(), reactive: false, x_expand: true, y_expand: true });
         this._dragManager = new DragManager({ menuActor: this.menu.actor, rootStack: this._menuRootStack, overlayLayer: this._dragOverlayLayer, isResizing: () => this._resizeOverlay.isResizing, onBeforeStart: p => { this._hideTooltip(); this._contextMenu.close(); if (p.kind === 'group-modal-app') this._groupModal.close(); }, onDrop: (drag, res) => applyBoardDrop(this._appData, this._getRecords(), drag, res) });
@@ -188,7 +188,7 @@ export class SadeemPanelButton extends PanelMenu.Button {
         if (this._destroyed || !this.menu || !this.menu.actor) return;
         const m = this._getMonitorRect(); const mode = this._getMenuLayout();
         if (mode === 'fullscreen') { this.menu.actor.set_position?.(m.x, m.y); this.menu.actor.set_size?.(m.width, Math.max(480, m.height - 84)); }
-        else if (mode === 'board' || mode === 'grid' || mode === 'classic' || mode === 'compact') { this.menu._boxPointer?.setPosition?.(this, 0.5); }
+        else if (mode === 'board' || mode === 'grid' || mode === 'classic' || mode === 'compact') { this.menu._boxPointer?.setPosition?.(this, (mode === 'grid' || mode === 'compact') ? 0.5 : 0.0); }
     }
     _getFavoriteIds() {
         try { if (!this._shellFavSettings) this._shellFavSettings = new Gio.Settings({ schema_id: 'org.gnome.shell' }); return this._shellFavSettings.get_strv('favorite-apps') || []; } catch (_e) { return []; }
@@ -233,7 +233,7 @@ export class SadeemPanelButton extends PanelMenu.Button {
         this._resizeOverlay.visible = geom.resizable && !this._groupModal.visible && !this._contextMenu.visible;
         this._resizeOverlay.syncBounds(geom.totalWidth, geom.totalHeight);
         this._syncSurfaceOpacity(); this._syncSidebarVisibility();
-        if (!geom.isFullscreen) this.menu.actor?.set_size?.(-1, -1); else if (this.menu.isOpen) this._syncFullscreenPlacement();
+        if (!geom.isFullscreen) this.menu.actor?.set_size?.(-1, -1); if (this.menu.isOpen) this._syncFullscreenPlacement();
     }
     _getRecords() { return this._cachedRecords || (this._cachedRecords = this._appData.getInstalledRecords()); }
     markInstalledChanged() {

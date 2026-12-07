@@ -92,6 +92,7 @@ export function installBoxPointerPlacementHook(boxPointer, getPlacement, buttonA
     const origSetPosition = boxPointer.setPosition;
     boxPointer._sadeemOrigSetPosition = origSetPosition;
     let anchor = null;
+    let externalRef = null;
     const ensureAnchor = () => {
         if (anchor)
             return anchor;
@@ -105,6 +106,31 @@ export function installBoxPointerPlacementHook(boxPointer, getPlacement, buttonA
         }
         return anchor;
     };
+    const readRefBounds = (ref, m) => {
+        let anchorY = Math.floor(m.y + m.height - 56);
+        let anchorH = 48;
+        let tx = NaN;
+        let tw = 0;
+        let hasPos = false;
+        try {
+            if (ref && typeof ref.get_transformed_position === 'function') {
+                const [px, ty] = ref.get_transformed_position();
+                const [pw, th] = typeof ref.get_transformed_size === 'function' ? ref.get_transformed_size() : [ref.width || 0, ref.height || 40];
+                if (Number.isFinite(ty) && (th > 0 || ty > 0)) {
+                    anchorH = Math.max(1, Math.min(80, Math.round(th || 40)));
+                    const minY = Math.floor(m.y);
+                    const maxY = Math.floor(m.y + m.height - anchorH);
+                    anchorY = Math.max(minY, Math.min(maxY, Math.round(ty)));
+                }
+                if (Number.isFinite(px) && Number.isFinite(pw) && (pw > 0 || px > 0)) {
+                    tx = px;
+                    tw = Math.max(0, pw);
+                    hasPos = true;
+                }
+            }
+        } catch (_e) {}
+        return { anchorY, anchorH, tx, tw, hasPos };
+    };
     const syncAnchor = (srcActor) => {
         const a = ensureAnchor();
         const p = getPlacement?.();
@@ -116,23 +142,41 @@ export function installBoxPointerPlacementHook(boxPointer, getPlacement, buttonA
             a.set_size?.(1, 1);
             return { anchor: a, alignment: 0.0, isFullscreen: true, monitor: m };
         }
+        if (srcActor && srcActor !== a && srcActor !== buttonActor && !srcActor.is_destroyed?.())
+            externalRef = srcActor;
+        else if (externalRef?.is_destroyed?.() || (externalRef && buttonActor && typeof externalRef.contains === 'function' && !externalRef.contains(buttonActor)))
+            externalRef = null;
+        let ref = (srcActor && srcActor !== a) ? srcActor : (externalRef || buttonActor);
+        if (ref === buttonActor) {
+            if (externalRef && !externalRef.is_destroyed?.())
+                ref = externalRef;
+            else if (buttonActor?.get_parent?.()?.has_style_class_name?.('sadeem-bar-start-pill'))
+                ref = buttonActor.get_parent();
+        }
         if (p.mode === 'grid' || p.mode === 'compact') {
-            const ref = (srcActor && srcActor !== a) ? srcActor : buttonActor;
-            let anchorY = Math.floor(m.y + m.height - 56);
-            let anchorH = 48;
-            try {
-                if (ref && typeof ref.get_transformed_position === 'function') {
-                    const [, ty] = ref.get_transformed_position();
-                    const [, th] = typeof ref.get_transformed_size === 'function' ? ref.get_transformed_size() : [1, ref.height || 40];
-                    if (Number.isFinite(ty) && (th > 0 || ty > 0)) {
-                        anchorH = Math.max(1, Math.min(80, Math.round(th || 40)));
-                        const minY = Math.floor(m.y);
-                        const maxY = Math.floor(m.y + m.height - anchorH);
-                        anchorY = Math.max(minY, Math.min(maxY, Math.round(ty)));
-                    }
-                }
-            } catch (_e) {}
+            const { anchorY, anchorH } = readRefBounds(ref, m);
             a.set_position?.(Math.floor(m.x + m.width / 2), anchorY);
+            a.set_size?.(1, anchorH);
+            return { anchor: a, alignment: 0.5, isFullscreen: false, monitor: m };
+        }
+        if (p.mode === 'board' || p.mode === 'classic') {
+            const { anchorY, anchorH, tx, tw, hasPos } = readRefBounds(ref, m);
+            if (!hasPos)
+                return null;
+            let natW = 0;
+            try {
+                const pref = typeof boxPointer.get_preferred_size === 'function' ? boxPointer.get_preferred_size() : null;
+                if (pref && Number.isFinite(pref[2]) && pref[2] > 0)
+                    natW = Math.round(pref[2]);
+            } catch (_e) {}
+            const effW = Math.max(1, natW || Math.round(Number(p.menuW) || 0));
+            const isRtl = Boolean(p.isRtl ?? (boxPointer.text_direction === 2 || boxPointer.get_text_direction?.() === 2));
+            const rawCenterX = isRtl ? (tx + tw - effW / 2) : (tx + effW / 2);
+            const halfW = Math.min(effW / 2, m.width / 2);
+            const minCenter = m.x + halfW;
+            const maxCenter = m.x + m.width - halfW;
+            const anchorX = Math.round(Math.max(minCenter, Math.min(maxCenter, rawCenterX)));
+            a.set_position?.(anchorX, anchorY);
             a.set_size?.(1, anchorH);
             return { anchor: a, alignment: 0.5, isFullscreen: false, monitor: m };
         }
@@ -154,6 +198,7 @@ export function installBoxPointerPlacementHook(boxPointer, getPlacement, buttonA
         origSetPosition.call(this, sourceActor, alignment);
     };
     return () => {
+        externalRef = null;
         if (boxPointer && boxPointer._sadeemOrigSetPosition) {
             boxPointer.setPosition = boxPointer._sadeemOrigSetPosition;
             delete boxPointer._sadeemOrigSetPosition;

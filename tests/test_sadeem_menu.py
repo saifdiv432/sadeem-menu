@@ -141,7 +141,7 @@ class TestSadeemMenuTileBoard(unittest.TestCase):
             if f == "menuUI.js":
                 self.assertLess(len(code.splitlines()), 450, "menuUI.js orchestrator must remain < 450 lines")
                 self.assertIn("extends PanelMenu.Button", code)
-                self.assertIn("super(0.5, I18n.t('menu_title'), false)", code)
+                self.assertIn("super(0.0, I18n.t('menu_title'), false)", code)
                 self.assertIn("popupMenu.js", code)
                 self.assertIn("boxpointer.js", code)
                 self.assertIn("PopupMenu.PopupMenuSection", code)
@@ -1500,6 +1500,7 @@ class TestSadeemMenuTileBoard(unittest.TestCase):
 
         js_code = hook_fn + """
 let mode = 'board';
+let isRtl = false;
 let lastSrc = null, lastAlign = null, anchorDestroyed = false;
 const fakeUiGroup = { children: [], add_child(c) { this.children.push(c); }, remove_child(c) { this.children = this.children.filter(x => x !== c); } };
 const makeAnchor = () => ({
@@ -1509,7 +1510,17 @@ const makeAnchor = () => ({
     get_parent() { return fakeUiGroup; },
     destroy() { anchorDestroyed = true; },
 });
-const sButton = { get_transformed_position() { return [1200, 720]; }, get_transformed_size() { return [40, 40]; } };
+let pillX = 900;
+const pill = {
+    has_style_class_name(cls) { return cls === 'sadeem-bar-start-pill'; },
+    get_transformed_position() { return [pillX, 720]; },
+    get_transformed_size() { return [48, 48]; },
+};
+const sButton = {
+    get_parent() { return pill; },
+    get_transformed_position() { return [pillX + 11, 731]; },
+    get_transformed_size() { return [26, 26]; },
+};
 const bp = {
     x: 0, y: 0, w: 0, h: 0,
     set_position(x, y) { this.x = x; this.y = y; },
@@ -1519,22 +1530,42 @@ const bp = {
 const orig = bp.setPosition;
 const restore = installBoxPointerPlacementHook(bp, () => ({
     mode,
+    isRtl,
     monitor: { x: 0, y: 0, width: 1366, height: 768 },
     menuW: mode === 'classic' ? 700 : 860,
 }), sButton, fakeUiGroup, makeAnchor);
 
 for (const m of ['grid', 'compact']) {
     mode = m;
+    isRtl = false;
     bp.setPosition(sButton, 0.0);
     if (lastSrc === sButton || lastAlign !== 0.5 || lastSrc.x !== 683 || lastSrc.y !== 720)
         throw new Error(`Center anchor mismatch for ${m}: x=${lastSrc?.x}, y=${lastSrc?.y}, align=${lastAlign}`);
 }
 for (const m of ['board', 'classic']) {
     mode = m;
-    bp.setPosition(sButton, 0.5);
-    if (lastSrc !== sButton)
-        throw new Error(`Expected S-button anchor for ${m}`);
+    const menuW = m === 'classic' ? 700 : 860;
+    pillX = 900;
+    isRtl = true;
+    bp.setPosition(sButton, 0.0);
+    const expectedRtlX = Math.round(900 + 48 - menuW / 2);
+    if (lastSrc === sButton || lastAlign !== 0.5 || lastSrc.x !== expectedRtlX || lastSrc.y !== 720)
+        throw new Error(`RTL corner anchor mismatch for ${m}: x=${lastSrc?.x} expected=${expectedRtlX}, y=${lastSrc?.y}, align=${lastAlign}`);
+
+    pillX = 100;
+    isRtl = false;
+    bp.setPosition(pill, 0.0);
+    const expectedLtrX = Math.round(100 + menuW / 2);
+    if (lastSrc === pill || lastAlign !== 0.5 || lastSrc.x !== expectedLtrX || lastSrc.y !== 720)
+        throw new Error(`LTR corner anchor mismatch for ${m}: x=${lastSrc?.x} expected=${expectedLtrX}, y=${lastSrc?.y}, align=${lastAlign}`);
 }
+// Monitor-edge clamp keeps anchor inside [m.x + menuW/2, m.x + m.width - menuW/2]
+mode = 'board';
+pillX = 800;
+isRtl = true;
+bp.setPosition(sButton, 0.0);
+if (lastSrc.x !== 430)
+    throw new Error(`RTL monitor clamp mismatch: x=${lastSrc.x} expected=430`);
 mode = 'fullscreen';
 bp.setPosition(sButton, 0.5);
 if (lastAlign !== 0.0 || bp.w !== 1366)
