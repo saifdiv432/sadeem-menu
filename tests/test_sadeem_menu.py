@@ -2015,6 +2015,60 @@ print('FULLSCREEN_REPOSITION_OK');
         self.assertEqual(fs_res.returncode, 0, f"Fullscreen reposition GJS test failed:\n{fs_res.stderr}\n{fs_res.stdout}")
         self.assertIn("FULLSCREEN_REPOSITION_OK", fs_res.stdout)
 
+    def test_v129_layout_switch_rejects_stale_preferred_width_and_resyncs_reposition(self):
+        from pathlib import Path
+        ext_dir = Path(__file__).resolve().parent.parent / "usr/share/gnome-shell/extensions/sadeem-menu@sadeem.os"
+        lv_src = (ext_dir / "layoutViews.js").read_text(encoding="utf-8")
+        ui_src = (ext_dir / "menuUI.js").read_text(encoding="utf-8")
+
+        self.assertLess(len(ui_src.splitlines()), 450)
+        self.assertIn("Math.abs(natW - targetW) <= 56", lv_src)
+
+        patch_src = lv_src[lv_src.index("export function installBoxPointerPlacementHook"):lv_src.index("export function computeLayoutGeometry")].replace("export function ", "function ")
+        sw_js = patch_src + """
+let stalePrefW = 1920; // Stale width left over from fullscreen before board renders
+let lastRepositionSrc = null;
+const pill = {
+    has_style_class_name(cls) { return cls === 'sadeem-bar-start-pill'; },
+    get_transformed_position() { return [1250, 816]; },
+    get_transformed_size() { return [48, 48]; },
+};
+const bp = {
+    _arrowSide: 2,
+    get_preferred_size() { return [0, 0, stalePrefW, 765]; },
+    _reposition(src, align) { lastRepositionSrc = src; },
+    setPosition(src, align) { this._reposition(src, align); },
+};
+const restore = installBoxPointerPlacementHook(
+    bp,
+    () => ({ mode: 'board', menuW: 1140, isRtl: true, monitor: { x: 0, y: 0, width: 1536, height: 864 } }),
+    pill,
+    { add_child() {}, remove_child() {} },
+    () => ({
+        x: 0, y: 0, w: 0, h: 0,
+        set_position(x, y) { this.x = x; this.y = y; },
+        set_size(w, h) { this.w = w; this.h = h; },
+        destroy() {},
+    }),
+);
+// 1. First open right after switching from fullscreen (stalePrefW = 1920): must reject 1920 and use menuW=1140!
+bp.setPosition(pill, 0.0);
+const expectedFirstX = Math.round(1250 + 48 - 1140 / 2); // 728
+if (!lastRepositionSrc || lastRepositionSrc.x !== expectedFirstX)
+    throw new Error('Stale fullscreen width leaked into board anchor: got ' + lastRepositionSrc?.x + ' expected ' + expectedFirstX);
+// 2. Next allocation pass once real BoxPointer preferred width (1164) is ready: _reposition resyncs anchor cleanly!
+stalePrefW = 1164;
+bp._reposition(lastRepositionSrc, 0.5);
+const expectedSettledX = Math.round(1250 + 48 - 1164 / 2); // 716
+if (lastRepositionSrc.x !== expectedSettledX)
+    throw new Error('Board _reposition failed to resync anchor: got ' + lastRepositionSrc.x + ' expected ' + expectedSettledX);
+restore();
+print('LAYOUT_SWITCH_ANCHOR_OK');
+"""
+        sw_res = _run_gjs_script(sw_js)
+        self.assertEqual(sw_res.returncode, 0, f"Layout-switch anchor GJS test failed:\n{sw_res.stderr}\n{sw_res.stdout}")
+        self.assertIn("LAYOUT_SWITCH_ANCHOR_OK", sw_res.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

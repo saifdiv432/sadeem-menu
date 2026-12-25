@@ -232,7 +232,7 @@ export class SadeemPanelButton extends PanelMenu.Button {
         if (this.menu._boxPointer) this.menu._boxPointer.style = geom.isFullscreen ? '-arrow-base: 0px; -arrow-rise: 0px; -boxpointer-gap: 0px; -arrow-border-radius: 0px; padding: 0px; margin: 0px; border-width: 0px;' : '-arrow-base: 0px; -arrow-rise: 0px; -boxpointer-gap: 6px; -arrow-border-radius: 20px;';
         this._resizeOverlay.visible = geom.resizable && !this._groupModal.visible && !this._contextMenu.visible;
         this._resizeOverlay.syncBounds(geom.totalWidth, geom.totalHeight);
-        this._syncSurfaceOpacity(); this._syncSidebarVisibility();
+        this._syncSurfaceOpacity(); this._syncSidebarVisibility(); if (this._boardView && this._layoutView) { this._boardView.visible = mode === 'board'; this._layoutView.visible = mode !== 'board'; }
         if (!geom.isFullscreen) this.menu.actor?.set_size?.(-1, -1); if (this.menu.isOpen) this._syncFullscreenPlacement();
     }
     _getRecords() { return this._cachedRecords || (this._cachedRecords = this._appData.getInstalledRecords()); }
@@ -254,14 +254,14 @@ export class SadeemPanelButton extends PanelMenu.Button {
         if (this._lastOpenThemeKey !== tKey) { this._syncTheme(); this._lastOpenThemeKey = `${this._settings.get_int('menu-opacity')}|${this._isLightTheme ? 1 : 0}`; }
         const gKey = `${mode}|${wa.width}x${wa.height}|${this._settings.get_int(mode === 'grid' ? 'grid-width' : 'menu-width')}|${this._settings.get_int(mode === 'grid' ? 'grid-height' : 'menu-height')}|${this._settings.get_boolean('show-all-apps-sidebar') ? 1 : 0}|${(this.menu?._boxPointer?._arrowSide ?? this.menu?._arrowSide) === St.Side.TOP ? 1 : 0}`;
         if (this._lastOpenGeomKey !== gKey) { this._applyGeometry(); this._lastOpenGeomKey = gKey; this._layoutDirty = true; }
-        if (this._fsIdleId) { GLib.source_remove(this._fsIdleId); this._fsIdleId = null; } if (mode === 'fullscreen') this._fsIdleId = GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => { this._fsIdleId = null; this._syncFullscreenPlacement(); return GLib.SOURCE_REMOVE; });
         try { this.renderCurrentView(); } catch (err) { console.error('[SadeemMenu] renderCurrentView failed:', err); }
+        if (this._fsIdleId) { GLib.source_remove(this._fsIdleId); this._fsIdleId = null; } this._syncFullscreenPlacement(); this._fsIdleId = GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => { this._fsIdleId = null; if (!this._destroyed && this.menu?.isOpen) this._syncFullscreenPlacement(); return GLib.SOURCE_REMOVE; });
         this._scheduleIdleFocus(() => (mode === 'classic' ? this._layoutView.focusClassicSearch() : this._searchEntry?.grab_key_focus()));
         const nowUs = GLib.get_monotonic_time(); if (nowUs - (this._lastSeenRefreshUs || 0) > 300000000) { this._lastSeenRefreshUs = nowUs; this._seenRefreshTimerId = GLib.timeout_add(GLib.PRIORITY_DEFAULT_IDLE, 260, () => { this._seenRefreshTimerId = 0; if (!this._destroyed && this.menu?.isOpen) this._appData.refreshSeenAppsAsync().then(() => { if (this._destroyed || !this.menu) return; this.refreshStripOnly(); }).catch(() => {}); return GLib.SOURCE_REMOVE; }); }
     }
 
     _onMenuClosed() {
-        if (this._seenRefreshTimerId) { GLib.source_remove(this._seenRefreshTimerId); this._seenRefreshTimerId = 0; } if (this._focusIdleId) { GLib.source_remove(this._focusIdleId); this._focusIdleId = null; } this._dragManager?.cancel(); this._resizeOverlay?.cancel();
+        if (this._seenRefreshTimerId) { GLib.source_remove(this._seenRefreshTimerId); this._seenRefreshTimerId = 0; } if (this._focusIdleId) { GLib.source_remove(this._focusIdleId); this._focusIdleId = null; } if (this._fsIdleId) { GLib.source_remove(this._fsIdleId); this._fsIdleId = null; } this._dragManager?.cancel(); this._resizeOverlay?.cancel();
         if (this._contextMenu.isOpen) this._contextMenu.close(); if (this._groupModal.isOpen) this._groupModal.close(); this._hideTooltip();
         this._cancelSearchDebounce(); this._searchEngine.cancelPending(); this._promptBars.hideAll();
     }

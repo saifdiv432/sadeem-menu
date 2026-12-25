@@ -165,13 +165,15 @@ export function installBoxPointerPlacementHook(boxPointer, getPlacement, buttonA
             const { anchorY, anchorH, tx, tw, hasPos } = readRefBounds(ref, m, isTopAnchored);
             if (!hasPos)
                 return null;
+            const targetW = Math.round(Number(p.menuW) || 0);
             let natW = 0;
             try {
                 const pref = typeof boxPointer.get_preferred_size === 'function' ? boxPointer.get_preferred_size() : null;
                 if (pref && Number.isFinite(pref[2]) && pref[2] > 0)
                     natW = Math.round(pref[2]);
             } catch (_e) {}
-            const effW = Math.max(1, natW || Math.round(Number(p.menuW) || 0));
+            const validNatW = (natW > 0 && (targetW <= 0 || Math.abs(natW - targetW) <= 56)) ? natW : 0;
+            const effW = Math.max(1, validNatW || targetW || natW);
             const isRtl = Boolean(p.isRtl ?? (boxPointer.text_direction === 2 || boxPointer.get_text_direction?.() === 2));
             const rawCenterX = isRtl ? (tx + tw - effW / 2) : (tx + effW / 2);
             const halfW = Math.min(effW / 2, m.width / 2);
@@ -186,9 +188,15 @@ export function installBoxPointerPlacementHook(boxPointer, getPlacement, buttonA
     };
     ensureAnchor();
     const origReposition = typeof boxPointer._reposition === 'function' ? boxPointer._reposition : null;
+    let inReposition = false;
     if (origReposition && !boxPointer._sadeemOrigReposition) {
         boxPointer._sadeemOrigReposition = origReposition;
         boxPointer._reposition = function (sourceActor, alignment) {
+            if (inReposition) {
+                origReposition.call(this, sourceActor, alignment);
+                return;
+            }
+            inReposition = true;
             try {
                 const p = getPlacement?.();
                 if (p?.mode === 'fullscreen' && p.monitor) {
@@ -199,7 +207,15 @@ export function installBoxPointerPlacementHook(boxPointer, getPlacement, buttonA
                     if ('translation_y' in this) this.translation_y = 0;
                     return;
                 }
+                const res = syncAnchor(sourceActor);
+                if (res && !res.isFullscreen) {
+                    origReposition.call(this, res.anchor, res.alignment);
+                    return;
+                }
             } catch (_e) {}
+            finally {
+                inReposition = false;
+            }
             origReposition.call(this, sourceActor, alignment);
         };
     }
