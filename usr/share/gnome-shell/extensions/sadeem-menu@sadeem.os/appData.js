@@ -70,10 +70,42 @@ export function classifyUninstallableDesktop({ cleanId = '', filename = '', cont
     return null;
 }
 
+export function isSadeemExternalOrContainerApp(idOrRecord) {
+    const isObj = Boolean(idOrRecord && typeof idOrRecord === 'object');
+    const idLow = String(isObj ? (idOrRecord.id || '') : (idOrRecord || '')).trim().toLowerCase();
+    const execLow = String(isObj ? (idOrRecord.exec || '') : '').trim().toLowerCase();
+    const fileLow = String(isObj ? (idOrRecord.filename || '') : '').trim().toLowerCase();
+    if (
+        idLow.startsWith('sadeem-win-') ||
+        idLow.startsWith('sadeem-box-') ||
+        idLow.startsWith('sadeem-ubuntu-') ||
+        idLow.startsWith('sadeem-davinci-') ||
+        idLow.startsWith('sadeem-store-') ||
+        idLow === 'sadeem-box.desktop' ||
+        idLow === 'sadeem-ubuntu.desktop' ||
+        idLow === 'sadeem-davinci.desktop' ||
+        idLow === 'sadeem-windows-exe-handler.desktop'
+    ) {
+        return true;
+    }
+    if (
+        execLow.includes('distrobox-enter') ||
+        execLow.includes('distrobox enter') ||
+        execLow.includes('.local/share/sadeem-store/apps/') ||
+        execLow.includes('sadeem-windows-exe-handler') ||
+        /\bbottles-cli\b/.test(execLow)
+    ) {
+        return true;
+    }
+    if (fileLow.includes('/.local/share/applications/'))
+        return true;
+    return false;
+}
+
 export function classifyClassicCategory(record) {
     const idLow = (record?.id || '').toLowerCase();
     const cats = new Set((record?.categories || []).map(c => String(c).toLowerCase()));
-    if (idLow.startsWith('sadeem-') || idLow.startsWith('org.sadeem.'))
+    if (!isSadeemExternalOrContainerApp(record) && (idLow.startsWith('sadeem-') || idLow.startsWith('org.sadeem.')))
         return 'sadeem';
     for (const c of cats) {
         if (OFFICE_CATEGORIES.has(c)) return 'office';
@@ -425,14 +457,14 @@ export function classifySmartGroup(record) {
     const catsLow = new Set((record.categories || []).map(c => c.toLowerCase()));
     const matched = [];
 
-    const isWindowsShortcut = idLow.startsWith('sadeem-win-');
-    const isWindowsHandler = idLow === 'sadeem-windows-exe-handler.desktop';
+    const isExternalOrContainer = isSadeemExternalOrContainerApp(record);
+    const isSystemSadeemExec = /(?:^|\/)usr\/(?:bin|libexec)\/sadeem-/.test(execLow);
     if (
-        !isWindowsShortcut && !isWindowsHandler && !isTopLevelSadeemCoreApp(idLow) && (
+        !isExternalOrContainer && !isTopLevelSadeemCoreApp(idLow) && (
             idLow.startsWith('org.sadeem.') ||
             idLow.startsWith('sadeem-') ||
             idLow.includes('rumman') ||
-            execLow.includes('/sadeem-')
+            isSystemSadeemExec
         )
     ) {
         matched.push('sadeem');
@@ -766,7 +798,12 @@ function materializeBoardConfig(config, records, recordsById, autoCategorize = t
     const sadeemGrpIdx = config.board_items.findIndex(it => it.type === 'group' && it.id === 'sadeem');
     if (sadeemGrpIdx >= 0) {
         const sadeemGrp = config.board_items[sadeemGrpIdx];
-        const keptApps = (sadeemGrp.apps || []).filter(a => !isTopLevelSadeemCoreApp(a.id));
+        const keptApps = (sadeemGrp.apps || []).filter(a => {
+            if (isTopLevelSadeemCoreApp(a.id))
+                return false;
+            const rec = recordsById.get(a.id);
+            return !isSadeemExternalOrContainerApp(rec || a.id);
+        });
         if (keptApps.length !== (sadeemGrp.apps || []).length) {
             sadeemGrp.apps = keptApps;
             if (keptApps.length === 0)

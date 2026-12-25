@@ -287,7 +287,7 @@ class TestSadeemMenuTileBoard(unittest.TestCase):
                 self.assertIn("Math.max(185, contentH)", code)
                 self.assertNotIn("Math.min(400, Math.max(240, containerH - 48))", code)
                 self.assertNotIn("this._card.connect('button-press-event'", code, "groupModal._card must never intercept button-press-event")
-                self.assertNotIn("attachDraggable", code, "groupModal app tiles must not be draggable")
+                self.assertIn("attachDraggable(tile, 'group-modal-app'", code, "groupModal app tiles allow drag-out while open")
                 self.assertIn("_cleanupIdleId", code)
 
             if f == "boardView.js":
@@ -1817,6 +1817,143 @@ print('OK_V120_ANCHOR');
         res = _run_gjs_script(gjs_script)
         self.assertEqual(res.returncode, 0, f"GJS Phase 2 test failed:\n{res.stderr}\n{res.stdout}")
         self.assertIn("PHASE2_FIXES_OK", res.stdout)
+
+    def test_v126_external_app_grouping_modal_drag_fullscreen_and_classic_search(self):
+        ext_dir = os.path.join(REPO_ROOT, "usr/share/gnome-shell/extensions/sadeem-menu@sadeem.os")
+        with open(os.path.join(ext_dir, "menuUI.js"), "r", encoding="utf-8") as f:
+            ui_src = f.read()
+        with open(os.path.join(ext_dir, "groupModal.js"), "r", encoding="utf-8") as f:
+            gm_src = f.read()
+        with open(os.path.join(ext_dir, "layoutViews.js"), "r", encoding="utf-8") as f:
+            lv_src = f.read()
+        with open(os.path.join(ext_dir, "resizeManager.js"), "r", encoding="utf-8") as f:
+            rm_src = f.read()
+
+        # Keep menuUI.js under 450 lines & verify gKey arrowSide, theme parity, classic search restore, layoutView destroy
+        self.assertLess(len(ui_src.splitlines()), 450)
+        self.assertIn("St.Side.TOP ? 1 : 0", ui_src)
+        self.assertIn("s === 'prefer-light' || s === 'default'", ui_src)
+        self.assertIn("restoreClassicAppsList", ui_src)
+        self.assertIn("this._layoutView, this._resizeOverlay", ui_src)
+        self.assertIn("dragManager = null", gm_src)
+        self.assertIn("'group-modal-app'", gm_src)
+        self.assertIn("widthMult = layoutMode === 'grid' ? 2 : 1", rm_src)
+        self.assertIn("restoreClassicAppsList(", lv_src)
+
+        with open(os.path.join(ext_dir, "contextMenu.js"), "r", encoding="utf-8") as f:
+            ctx_src = f.read()
+        self.assertIn("low.startsWith('sadeem-box-')", ctx_src)
+        self.assertIn("low.startsWith('sadeem-ubuntu-')", ctx_src)
+        self.assertIn("low.startsWith('sadeem-davinci-')", ctx_src)
+
+        gjs_script = f"""
+        import * as AppData from 'file://{os.path.join(MENU_DIR, "appData.js")}';
+        import * as TileLayout from 'file://{os.path.join(MENU_DIR, "tileLayout.js")}';
+
+        // 1. OpenCode (sadeem-box-*) and Sadeem Store user apps MUST NOT enter 'sadeem' smart group or classic category
+        const opencode = {{
+            id: 'sadeem-box-ai.opencode.desktop.desktop',
+            name: 'OpenCode',
+            untranslatedName: 'OpenCode',
+            categories: ['Development'],
+            exec: '/usr/bin/distrobox-enter -n sadeem-box -- /opt/OpenCode/ai.opencode %U',
+            filename: '/home/u/.local/share/applications/sadeem-box-ai.opencode.desktop.desktop',
+        }};
+        const artcraft = {{
+            id: 'artcraft-launcher.desktop',
+            name: 'ArtCraft',
+            untranslatedName: 'ArtCraft',
+            categories: ['Graphics'],
+            exec: '/home/u/.local/share/sadeem-store/apps/artcraft/ArtCraft.AppImage',
+            filename: '/home/u/.local/share/applications/artcraft-launcher.desktop',
+        }};
+        const gallery = {{
+            id: 'org.sadeem.Gallery.desktop',
+            name: 'Sadeem Gallery',
+            untranslatedName: 'Sadeem Gallery',
+            categories: ['Graphics'],
+            exec: '/usr/bin/sadeem-gallery',
+            filename: '/usr/share/applications/org.sadeem.Gallery.desktop',
+        }};
+        if (AppData.classifySmartGroup(opencode).includes('sadeem'))
+            throw new Error('OpenCode must not be classified into sadeem smart group');
+        if (AppData.classifySmartGroup(artcraft).includes('sadeem'))
+            throw new Error('Store external app must not be classified into sadeem smart group');
+        if (!AppData.classifySmartGroup(gallery).includes('sadeem'))
+            throw new Error('Native Sadeem Gallery must stay in sadeem smart group');
+        if (AppData.classifyClassicCategory(opencode) !== 'development')
+            throw new Error('OpenCode classic category should be development, got ' + AppData.classifyClassicCategory(opencode));
+
+        // Reconcile evicts previously saved OpenCode from 'sadeem' group
+        const cfg = {{
+            version: 2,
+            board_items: [{{
+                type: 'group',
+                id: 'sadeem',
+                name: null,
+                cardSize: '2x2',
+                col: 0,
+                row: 0,
+                apps: [{{ id: gallery.id }}, {{ id: opencode.id }}, {{ id: artcraft.id }}],
+            }}],
+            excluded_smart_apps: {{}},
+            excluded_global_apps: [],
+        }};
+        const model = AppData.computeTileBoardModel({{
+            records: [gallery, opencode, artcraft],
+            layoutJson: JSON.stringify(cfg),
+            autoCategorize: true,
+            disabledSmartGroups: [],
+        }});
+        const sGrp = model.allGroups.find(g => g.id === 'sadeem');
+        const sIds = (sGrp?.apps || []).map(a => a.id);
+        if (sIds.includes(opencode.id) || sIds.includes(artcraft.id) || !sIds.includes(gallery.id))
+            throw new Error('computeTileBoardModel failed to evict external apps from sadeem group: ' + JSON.stringify(sIds));
+
+        print('V126_MENU_FIXES_OK');
+        """
+        res = _run_gjs_script(gjs_script)
+        self.assertEqual(res.returncode, 0, f"GJS v1.2.6 test failed:\n{res.stderr}\n{res.stdout}")
+        self.assertIn("V126_MENU_FIXES_OK", res.stdout)
+
+        # 2. Fullscreen uses full 100% monitor height (Option B) & top-edge ty===0 does NOT fall back to bottom
+        self.assertIn("totalHeight: Math.max(480, monH),", lv_src)
+        self.assertIn("this.set_size?.(res.monitor.width, Math.max(480, res.monitor.height));", lv_src)
+        self.assertIn("this.menu.actor.set_size?.(m.width, Math.max(480, m.height));", ui_src)
+        patch_src = lv_src[lv_src.index("export function installBoxPointerPlacementHook"):lv_src.index("export function computeLayoutGeometry")].replace("export function ", "function ")
+        top_js = patch_src + """
+let lastSrc = null;
+const bp = {
+    _arrowSide: 0,
+    setPosition(src, align) { lastSrc = src; },
+    get_preferred_size() { return [0, 0, 700, 600]; },
+};
+const topBtn = {
+    mapped: true,
+    get_transformed_position() { return [120, 0]; },
+    get_transformed_size() { return [48, 0]; },
+};
+const restore = installBoxPointerPlacementHook(
+    bp,
+    () => ({ mode: 'classic', menuW: 700, isRtl: false, monitor: { x: 0, y: 0, width: 1920, height: 1080 } }),
+    topBtn,
+    { add_child() {}, remove_child() {} },
+    () => ({
+        x: 0, y: 0, w: 0, h: 0,
+        set_position(x, y) { this.x = x; this.y = y; },
+        set_size(w, h) { this.w = w; this.h = h; },
+        destroy() {},
+    }),
+);
+bp.setPosition(topBtn, 0.0);
+if (!lastSrc || lastSrc.y !== 0)
+    throw new Error('Top-edge ty===0 fell back away from y=0: ' + JSON.stringify(lastSrc));
+restore();
+print('TOP_EDGE_ANCHOR_OK');
+"""
+        top_res = _run_gjs_script(top_js)
+        self.assertEqual(top_res.returncode, 0, f"Top-edge anchor GJS test failed:\n{top_res.stderr}\n{top_res.stdout}")
+        self.assertIn("TOP_EDGE_ANCHOR_OK", top_res.stdout)
 
 
 if __name__ == "__main__":

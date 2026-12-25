@@ -88,7 +88,7 @@ export class GroupModalOverlay extends St.Widget {
         } catch (_e) {}
     }
 
-    open(group, { containerW = 900, containerH = 600, isRtl = false, isLight = false, onRename, onLaunchApp, onAppContext }) {
+    open(group, { containerW = 900, containerH = 600, isRtl = false, isLight = false, dragManager = null, onRename, onLaunchApp, onAppContext }) {
         this._clearCleanupIdle();
         this._suppressCommit = true;
         this._card.destroy_all_children();
@@ -244,7 +244,11 @@ export class GroupModalOverlay extends St.Widget {
                     });
                     tile.set_size(tileW, tileH);
                     tile.accessible_name = rec.name;
-                    tile.connect('clicked', () => onLaunchApp?.(rec, false));
+                    tile.connect('clicked', () => {
+                        if (dragManager?.consumeSuppressedClick())
+                            return;
+                        onLaunchApp?.(rec, false);
+                    });
                     tile.connect('button-press-event', (_b, ev) => {
                         if (ev.get_button() === Clutter.BUTTON_SECONDARY) {
                             const [sx, sy] = ev.get_coords();
@@ -252,6 +256,13 @@ export class GroupModalOverlay extends St.Widget {
                             return Clutter.EVENT_STOP;
                         }
                         return Clutter.EVENT_PROPAGATE;
+                    });
+                    dragManager?.attachDraggable(tile, 'group-modal-app', {
+                        itemType: 'app',
+                        itemId: rec.id,
+                        name: rec.name,
+                        gicon,
+                        sourceGroupId: group.id,
                     });
                     rowBox.add_child(tile);
                 }

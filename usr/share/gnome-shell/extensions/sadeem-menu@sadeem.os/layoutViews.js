@@ -106,8 +106,8 @@ export function installBoxPointerPlacementHook(boxPointer, getPlacement, buttonA
         }
         return anchor;
     };
-    const readRefBounds = (ref, m) => {
-        let anchorY = Math.floor(m.y + m.height - 56);
+    const readRefBounds = (ref, m, isTopAnchored = false) => {
+        let anchorY = isTopAnchored ? Math.floor(m.y) : Math.floor(m.y + m.height - 56);
         let anchorH = 48;
         let tx = NaN;
         let tw = 0;
@@ -116,13 +116,13 @@ export function installBoxPointerPlacementHook(boxPointer, getPlacement, buttonA
             if (ref && typeof ref.get_transformed_position === 'function') {
                 const [px, ty] = ref.get_transformed_position();
                 const [pw, th] = typeof ref.get_transformed_size === 'function' ? ref.get_transformed_size() : [ref.width || 0, ref.height || 40];
-                if (Number.isFinite(ty) && (th > 0 || ty > 0)) {
+                if (Number.isFinite(ty) && (th > 0 || ty > 0 || (isTopAnchored && ty >= m.y))) {
                     anchorH = Math.max(1, Math.min(80, Math.round(th || 40)));
                     const minY = Math.floor(m.y);
                     const maxY = Math.floor(m.y + m.height - anchorH);
                     anchorY = Math.max(minY, Math.min(maxY, Math.round(ty)));
                 }
-                if (Number.isFinite(px) && Number.isFinite(pw) && (pw > 0 || px > 0)) {
+                if (Number.isFinite(px) && Number.isFinite(pw) && (pw > 0 || px > 0 || (ref.mapped && px >= m.x))) {
                     tx = px;
                     tw = Math.max(0, pw);
                     hasPos = true;
@@ -153,14 +153,16 @@ export function installBoxPointerPlacementHook(boxPointer, getPlacement, buttonA
             else if (buttonActor?.get_parent?.()?.has_style_class_name?.('sadeem-bar-start-pill'))
                 ref = buttonActor.get_parent();
         }
+        const topSide = (typeof St !== 'undefined' && St?.Side) ? St.Side.TOP : 0;
+        const isTopAnchored = boxPointer?._arrowSide === topSide;
         if (p.mode === 'grid' || p.mode === 'compact') {
-            const { anchorY, anchorH } = readRefBounds(ref, m);
+            const { anchorY, anchorH } = readRefBounds(ref, m, isTopAnchored);
             a.set_position?.(Math.floor(m.x + m.width / 2), anchorY);
             a.set_size?.(1, anchorH);
             return { anchor: a, alignment: 0.5, isFullscreen: false, monitor: m };
         }
         if (p.mode === 'board' || p.mode === 'classic') {
-            const { anchorY, anchorH, tx, tw, hasPos } = readRefBounds(ref, m);
+            const { anchorY, anchorH, tx, tw, hasPos } = readRefBounds(ref, m, isTopAnchored);
             if (!hasPos)
                 return null;
             let natW = 0;
@@ -190,7 +192,7 @@ export function installBoxPointerPlacementHook(boxPointer, getPlacement, buttonA
                 origSetPosition.call(this, res.anchor, res.alignment);
                 if (res.isFullscreen) {
                     this.set_position?.(Math.floor(res.monitor.x), Math.floor(res.monitor.y));
-                    this.set_size?.(res.monitor.width, Math.max(480, res.monitor.height - 84));
+                    this.set_size?.(res.monitor.width, Math.max(480, res.monitor.height));
                 }
                 return;
             }
@@ -230,7 +232,7 @@ export function computeLayoutGeometry(layoutMode, {
         return {
             layoutMode: 'fullscreen',
             totalWidth: monW,
-            totalHeight: Math.max(480, monH - 84),
+            totalHeight: Math.max(480, monH),
             boardWidth: Math.max(560, monW - 48),
             showTopBar: true,
             showSidebarToggle: false,
@@ -743,7 +745,25 @@ export class LayoutViewsContainer extends St.BoxLayout {
         this._compactScrollHost.set_child(grid);
     }
 
+    restoreClassicAppsList(records = null, opts = null) {
+        if (this._layoutMode !== 'classic' || !this._searchListHost)
+            return false;
+        const recs = Array.isArray(records) ? records : (this._classicRecords || []);
+        const useOpts = opts || this._classicOpts || this._lastOpts || {};
+        this._searchResults = [];
+        this._searchButtons = [];
+        this._selectedSearchIndex = -1;
+        this._searchScroll = null;
+        const appsListBox = new St.BoxLayout({ orientation: Clutter.Orientation.VERTICAL, style: 'spacing: 2px; padding: 2px 4px;', x_expand: true });
+        for (const rec of recs)
+            appsListBox.add_child(this._makeAppListRow(rec, useOpts, 24));
+        this._searchListHost.set_child(appsListBox);
+        return true;
+    }
+
     _renderClassic(records, opts) {
+        this._classicRecords = records;
+        this._classicOpts = opts;
         const columns = new St.BoxLayout({
             orientation: Clutter.Orientation.HORIZONTAL,
             style_class: 'sadeem-layout-classic-cols',

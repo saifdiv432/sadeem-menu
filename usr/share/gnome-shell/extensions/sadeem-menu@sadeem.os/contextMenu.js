@@ -65,8 +65,19 @@ export function queryLayeredPackagesAsync() {
 export function isCoreExcluded(cleanId) {
     if (!cleanId) return true;
     const low = cleanId.toLowerCase();
-    // Never treat sadeem-win-* desktop shortcuts as protected OS components
-    if (low.startsWith('sadeem-win-')) return false;
+    // Never treat user/container/Windows exported shortcuts as protected OS components
+    if (
+        low.startsWith('sadeem-win-') ||
+        low.startsWith('sadeem-box-') ||
+        low.startsWith('sadeem-ubuntu-') ||
+        low.startsWith('sadeem-davinci-') ||
+        low.startsWith('sadeem-store-') ||
+        low === 'sadeem-box' ||
+        low === 'sadeem-ubuntu' ||
+        low === 'sadeem-davinci'
+    ) {
+        return false;
+    }
     if (cleanId.startsWith('org.sadeem.') || cleanId.startsWith('sadeem-')) return true;
     return CORE_CRITICAL_EXCLUSIONS.has(cleanId) || CORE_CRITICAL_EXCLUSIONS.has(low);
 }

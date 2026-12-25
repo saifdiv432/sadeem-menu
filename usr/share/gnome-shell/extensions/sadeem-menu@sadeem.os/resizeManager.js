@@ -211,11 +211,13 @@ export class ResizeOverlay extends St.Widget {
         const [sx, sy] = ev.get_coords();
         const dx = sx - s.startX;
         const dy = sy - s.startY;
-        const { minW, minH, maxW, maxH } = s.bounds || getResizeLimitsForLayout(this._getLayoutMode?.(), s.workArea);
+        const layoutMode = this._getLayoutMode?.() || 'board';
+        const { minW, minH, maxW, maxH } = s.bounds || getResizeLimitsForLayout(layoutMode, s.workArea);
 
         if (s.edge === 'side' || s.edge === 'corner') {
             const signedDx = this._isRtl ? -dx : dx;
-            s.activeW = Math.round(TileLayout.clampNumber(s.startW + signedDx, minW, maxW));
+            const widthMult = layoutMode === 'grid' ? 2 : 1;
+            s.activeW = Math.round(TileLayout.clampNumber(s.startW + signedDx * widthMult, minW, maxW));
         }
         if (s.edge === 'top' || s.edge === 'corner') {
             const signedDy = s.openFromTop ? dy : -dy;
