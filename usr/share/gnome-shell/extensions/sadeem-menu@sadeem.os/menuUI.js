@@ -422,7 +422,7 @@ export class SadeemPanelButton extends PanelMenu.Button {
     _showTooltip(actor, text) { this._tooltipLayer.showForActor(actor, text, this._menuRootStack, this._currentMenuW); }
     _hideTooltip(target = null) { this._tooltipLayer?.hideTooltip(target); }
     _scheduleIdleFocus(fn) {
-        if (this._focusIdleId) GLib.source_remove(this._focusIdleId);
+        if (this._destroyed) return; if (this._focusIdleId) GLib.source_remove(this._focusIdleId);
         this._focusIdleId = GLib.idle_add(GLib.PRIORITY_DEFAULT, () => { this._focusIdleId = null; if (!this._destroyed && this.menu) fn(); return GLib.SOURCE_REMOVE; });
     }
     _launchApp(rec, useDiscrete = false, forceNewWindow = false) {
@@ -438,7 +438,7 @@ export class SadeemPanelButton extends PanelMenu.Button {
     destroy() {
         if (this._destroyed) return;
         this._destroyed = true; this._onMenuClosed();
-        this._dragManager?.destroy(); this._dragManager = null; this._resizeOverlay = null;
+        this._dragManager?.destroy(); this._dragManager = null; for (const c of [this._bottomStrip, this._sidebarView, this._groupModal, this._contextMenu, this._boardView, this._resizeOverlay, this._tooltipLayer, this._promptBars]) { try { c?.destroy?.(); } catch (_e) {} } this._resizeOverlay = null;
         if (this._focusIdleId) { GLib.source_remove(this._focusIdleId); this._focusIdleId = null; } if (this._fsIdleId) { GLib.source_remove(this._fsIdleId); this._fsIdleId = null; } this._restoreBoxPointer?.(); this._restoreBoxPointer = null;
         if (this._openStateSigId) { try { this.menu.disconnect(this._openStateSigId); } catch (_e) {} this._openStateSigId = null; } if (this._keyPressSigId) { try { this.menu.actor.disconnect(this._keyPressSigId); } catch (_e) {} this._keyPressSigId = null; }
         for (const id of this._settingSignals) { try { this._settings.disconnect(id); } catch (_e) {} }

@@ -97,13 +97,26 @@ export function resolveDesktopPath(rec) {
     return '';
 }
 
+const _desktopTextCache = new Map();
+
 function readDesktopFileText(desktopPath) {
     if (!desktopPath || !GLib.file_test(desktopPath, GLib.FileTest.EXISTS))
         return '';
     try {
+        const file = Gio.File.new_for_path(desktopPath);
+        const info = file.query_info('time::modified', Gio.FileQueryInfoFlags.NONE, null);
+        const mtime = info.get_attribute_uint64('time::modified');
+        const cached = _desktopTextCache.get(desktopPath);
+        if (cached && cached.mtime === mtime)
+            return cached.text;
         const [ok, bytes] = GLib.file_get_contents(desktopPath);
-        if (ok && bytes)
-            return new TextDecoder('utf-8').decode(bytes);
+        if (ok && bytes) {
+            const text = new TextDecoder('utf-8').decode(bytes);
+            if (_desktopTextCache.size > 200)
+                _desktopTextCache.clear();
+            _desktopTextCache.set(desktopPath, { mtime, text });
+            return text;
+        }
     } catch (_e) {}
     return '';
 }
@@ -143,13 +156,24 @@ export function canUninstallApp(rec) {
         ) {
             return true;
         }
+        const localDesktop = `${home}/.local/share/applications/${cleanId}.desktop`;
+        const systemDesktop = `/usr/share/applications/${cleanId}.desktop`;
         if (
-            GLib.file_test(`${home}/.local/share/applications/${cleanId}.desktop`, GLib.FileTest.EXISTS) ||
-            (rec?.filename && rec.filename.startsWith(`${home}/.local/share/applications/`))
+            (GLib.file_test(localDesktop, GLib.FileTest.EXISTS) ||
+            (rec?.filename && rec.filename.startsWith(`${home}/.local/share/applications/`))) &&
+            !GLib.file_test(systemDesktop, GLib.FileTest.EXISTS)
         ) {
             return true;
         }
-        if (_layeredPackages.has(cleanId))
+        const execBin = (cmdLine.trim().split(/\s+/)[0] || '').split('/').pop() || '';
+        const lowId = cleanId.toLowerCase();
+        const shortId = lowId.includes('.') ? lowId.split('.').pop() : lowId;
+        if (
+            _layeredPackages.has(cleanId) ||
+            _layeredPackages.has(lowId) ||
+            (execBin && _layeredPackages.has(execBin)) ||
+            (shortId && _layeredPackages.has(shortId))
+        )
             return true;
     } catch (_e) {}
     return false;

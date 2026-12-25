@@ -427,7 +427,9 @@ export class LayoutViewsContainer extends St.BoxLayout {
         });
         lbl.clutter_text.ellipsize = Pango.EllipsizeMode.END;
         lbl.clutter_text.single_line_mode = true;
-        if (opts.isRtl) { box.add_child(lbl); box.add_child(icon); } else { box.add_child(icon); box.add_child(lbl); }
+        // Vertical box: icon is ALWAYS on top and label below (RTL only mirrors horizontal axes, never vertical)
+        box.add_child(icon);
+        box.add_child(lbl);
 
         const btn = new St.Button({
             style_class: large ? 'sadeem-layout-tile sadeem-layout-tile-fullscreen' : 'sadeem-layout-tile',
@@ -862,13 +864,10 @@ export class LayoutViewsContainer extends St.BoxLayout {
         placesCol.add_child(new St.Widget({ y_expand: true }));
         placesCol.add_child(this._buildCleanFooter({ ...opts, showPowerButtons: true }, { includeUser: false, includeSettings: false }));
 
-        if (opts.isRtl) {
-            columns.add_child(placesCol);
-            columns.add_child(appsCol);
-        } else {
-            columns.add_child(appsCol);
-            columns.add_child(placesCol);
-        }
+        // Clutter.TextDirection.RTL on this container already mirrors horizontal child order automatically;
+        // do not manually swap columns in RTL (which caused double-reversal back to LTR).
+        columns.add_child(appsCol);
+        columns.add_child(placesCol);
         this.add_child(columns);
     }
 

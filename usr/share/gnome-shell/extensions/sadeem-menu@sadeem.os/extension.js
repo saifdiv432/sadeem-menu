@@ -38,11 +38,16 @@ class SuperOverlayBinder {
             return;
 
         this._enabled = true;
-        this._ignoreChange = true;
-        try {
-            this._mutterSettings.set_string('overlay-key', 'Super_L');
-        } catch (_e) {}
-        this._ignoreChange = false;
+        this._didMutateOverlayKey = false;
+        const curKey = this._mutterSettings.get_string('overlay-key');
+        if (!curKey) {
+            this._ignoreChange = true;
+            try {
+                this._mutterSettings.set_string('overlay-key', 'Super_L');
+                this._didMutateOverlayKey = true;
+            } catch (_e) {}
+            this._ignoreChange = false;
+        }
 
         Main.wm.allowKeybinding('overlay-key', ALLOWED_OVERLAY_MODES);
 
@@ -117,11 +122,14 @@ class SuperOverlayBinder {
         }
         this._blockedHandlerIds = [];
 
-        this._ignoreChange = true;
-        try {
-            this._mutterSettings.set_value('overlay-key', this._savedOverlayKey);
-        } catch (_e) {}
-        this._ignoreChange = false;
+        if (this._didMutateOverlayKey) {
+            this._ignoreChange = true;
+            try {
+                this._mutterSettings.set_value('overlay-key', this._savedOverlayKey);
+            } catch (_e) {}
+            this._ignoreChange = false;
+            this._didMutateOverlayKey = false;
+        }
 
         try {
             Main.wm.allowKeybinding('overlay-key', ALLOWED_OVERLAY_MODES);

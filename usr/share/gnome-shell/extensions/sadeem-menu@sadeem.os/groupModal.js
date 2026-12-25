@@ -88,7 +88,7 @@ export class GroupModalOverlay extends St.Widget {
         } catch (_e) {}
     }
 
-    open(group, { containerW = 900, containerH = 600, isRtl = false, isLight = false, onRename, onLaunchApp, onAppContext, dragManager = null }) {
+    open(group, { containerW = 900, containerH = 600, isRtl = false, isLight = false, onRename, onLaunchApp, onAppContext }) {
         this._clearCleanupIdle();
         this._suppressCommit = true;
         this._card.destroy_all_children();
