@@ -69,12 +69,16 @@ export function isCoreExcluded(cleanId) {
     if (
         low.startsWith('sadeem-win-') ||
         low.startsWith('sadeem-box-') ||
+        low.startsWith('sadeem-deb-box-') ||
         low.startsWith('sadeem-ubuntu-') ||
         low.startsWith('sadeem-davinci-') ||
+        low.startsWith('davincibox-') ||
         low.startsWith('sadeem-store-') ||
         low === 'sadeem-box' ||
+        low === 'sadeem-deb-box' ||
         low === 'sadeem-ubuntu' ||
-        low === 'sadeem-davinci'
+        low === 'sadeem-davinci' ||
+        low === 'davincibox'
     ) {
         return false;
     }

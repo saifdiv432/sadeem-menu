@@ -78,12 +78,16 @@ export function isSadeemExternalOrContainerApp(idOrRecord) {
     if (
         idLow.startsWith('sadeem-win-') ||
         idLow.startsWith('sadeem-box-') ||
+        idLow.startsWith('sadeem-deb-box-') ||
         idLow.startsWith('sadeem-ubuntu-') ||
         idLow.startsWith('sadeem-davinci-') ||
+        idLow.startsWith('davincibox-') ||
         idLow.startsWith('sadeem-store-') ||
         idLow === 'sadeem-box.desktop' ||
+        idLow === 'sadeem-deb-box.desktop' ||
         idLow === 'sadeem-ubuntu.desktop' ||
         idLow === 'sadeem-davinci.desktop' ||
+        idLow === 'davincibox.desktop' ||
         idLow === 'sadeem-windows-exe-handler.desktop'
     ) {
         return true;
