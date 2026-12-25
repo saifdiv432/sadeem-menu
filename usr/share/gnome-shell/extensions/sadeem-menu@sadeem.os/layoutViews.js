@@ -137,9 +137,11 @@ export function installBoxPointerPlacementHook(boxPointer, getPlacement, buttonA
         if (!a || !p || !p.monitor)
             return null;
         const m = p.monitor;
+        const topSide = (typeof St !== 'undefined' && St?.Side) ? St.Side.TOP : 0;
+        const isTopAnchored = boxPointer?._arrowSide === topSide;
         if (p.mode === 'fullscreen') {
-            a.set_position?.(Math.floor(m.x), Math.floor(m.y));
-            a.set_size?.(1, 1);
+            a.set_position?.(Math.floor(m.x), isTopAnchored ? Math.floor(m.y) : Math.floor(m.y + m.height));
+            a.set_size?.(1, 0);
             return { anchor: a, alignment: 0.0, isFullscreen: true, monitor: m };
         }
         if (srcActor && srcActor !== a && srcActor !== buttonActor && !srcActor.is_destroyed?.())
@@ -153,8 +155,6 @@ export function installBoxPointerPlacementHook(boxPointer, getPlacement, buttonA
             else if (buttonActor?.get_parent?.()?.has_style_class_name?.('sadeem-bar-start-pill'))
                 ref = buttonActor.get_parent();
         }
-        const topSide = (typeof St !== 'undefined' && St?.Side) ? St.Side.TOP : 0;
-        const isTopAnchored = boxPointer?._arrowSide === topSide;
         if (p.mode === 'grid' || p.mode === 'compact') {
             const { anchorY, anchorH } = readRefBounds(ref, m, isTopAnchored);
             a.set_position?.(Math.floor(m.x + m.width / 2), anchorY);
@@ -185,6 +185,24 @@ export function installBoxPointerPlacementHook(boxPointer, getPlacement, buttonA
         return null;
     };
     ensureAnchor();
+    const origReposition = typeof boxPointer._reposition === 'function' ? boxPointer._reposition : null;
+    if (origReposition && !boxPointer._sadeemOrigReposition) {
+        boxPointer._sadeemOrigReposition = origReposition;
+        boxPointer._reposition = function (sourceActor, alignment) {
+            try {
+                const p = getPlacement?.();
+                if (p?.mode === 'fullscreen' && p.monitor) {
+                    const m = p.monitor;
+                    this.set_position?.(Math.floor(m.x), Math.floor(m.y));
+                    this.set_size?.(m.width, Math.max(480, m.height));
+                    if ('translation_x' in this) this.translation_x = 0;
+                    if ('translation_y' in this) this.translation_y = 0;
+                    return;
+                }
+            } catch (_e) {}
+            origReposition.call(this, sourceActor, alignment);
+        };
+    }
     boxPointer.setPosition = function (sourceActor, alignment) {
         try {
             const res = syncAnchor(sourceActor);
@@ -193,6 +211,8 @@ export function installBoxPointerPlacementHook(boxPointer, getPlacement, buttonA
                 if (res.isFullscreen) {
                     this.set_position?.(Math.floor(res.monitor.x), Math.floor(res.monitor.y));
                     this.set_size?.(res.monitor.width, Math.max(480, res.monitor.height));
+                    if ('translation_x' in this) this.translation_x = 0;
+                    if ('translation_y' in this) this.translation_y = 0;
                 }
                 return;
             }
@@ -204,6 +224,10 @@ export function installBoxPointerPlacementHook(boxPointer, getPlacement, buttonA
         if (boxPointer && boxPointer._sadeemOrigSetPosition) {
             boxPointer.setPosition = boxPointer._sadeemOrigSetPosition;
             delete boxPointer._sadeemOrigSetPosition;
+        }
+        if (boxPointer && boxPointer._sadeemOrigReposition) {
+            boxPointer._reposition = boxPointer._sadeemOrigReposition;
+            delete boxPointer._sadeemOrigReposition;
         }
         if (anchor) {
             try { anchor.get_parent?.()?.remove_child?.(anchor); } catch (_e) {}

@@ -1955,6 +1955,66 @@ print('TOP_EDGE_ANCHOR_OK');
         self.assertEqual(top_res.returncode, 0, f"Top-edge anchor GJS test failed:\n{top_res.stderr}\n{top_res.stdout}")
         self.assertIn("TOP_EDGE_ANCHOR_OK", top_res.stdout)
 
+    def test_v128_fullscreen_reposition_hook_prevents_offscreen_shift(self):
+        from pathlib import Path
+        ext_dir = Path(__file__).resolve().parent.parent / "usr/share/gnome-shell/extensions/sadeem-menu@sadeem.os"
+        lv_src = (ext_dir / "layoutViews.js").read_text(encoding="utf-8")
+        ui_src = (ext_dir / "menuUI.js").read_text(encoding="utf-8")
+
+        self.assertLess(len(ui_src.splitlines()), 450)
+        self.assertIn("_sadeemOrigReposition", lv_src)
+        self.assertIn("set_child_above_sibling?.(this.menu.actor, null)", ui_src)
+
+        patch_src = lv_src[lv_src.index("export function installBoxPointerPlacementHook"):lv_src.index("export function computeLayoutGeometry")].replace("export function ", "function ")
+        fs_js = patch_src + """
+let pos = { x: -999, y: -999, w: 0, h: 0 };
+let lastAnchor = null;
+const bp = {
+    _arrowSide: 2, // St.Side.BOTTOM
+    translation_x: 12,
+    translation_y: -40,
+    set_position(x, y) { pos.x = x; pos.y = y; },
+    set_size(w, h) { pos.w = w; pos.h = h; },
+    _reposition(src, align) {
+        // Simulate GNOME BoxPointer shoving BOTTOM-anchored popup off-screen above y=0 if anchor was (0,0)
+        pos.x = src.x;
+        pos.y = src.y - 1080;
+    },
+    setPosition(src, align) {
+        lastAnchor = src;
+        this._reposition(src, align);
+    },
+};
+const restore = installBoxPointerPlacementHook(
+    bp,
+    () => ({ mode: 'fullscreen', menuW: 1920, isRtl: true, monitor: { x: 0, y: 0, width: 1920, height: 1080 } }),
+    null,
+    { add_child() {}, remove_child() {} },
+    () => ({
+        x: 0, y: 0, w: 0, h: 0,
+        set_position(x, y) { this.x = x; this.y = y; },
+        set_size(w, h) { this.w = w; this.h = h; },
+        destroy() {},
+    }),
+);
+bp.setPosition(null, 0.0);
+if (pos.x !== 0 || pos.y !== 0 || pos.w !== 1920 || pos.h !== 1080 || bp.translation_y !== 0)
+    throw new Error('Fullscreen setPosition failed: ' + JSON.stringify({ pos, ty: bp.translation_y, lastAnchor }));
+if (!lastAnchor || lastAnchor.y !== 1080 || lastAnchor.h !== 0)
+    throw new Error('Fullscreen BOTTOM anchor wrong: ' + JSON.stringify(lastAnchor));
+// Simulate subsequent allocation calling _reposition directly
+bp._reposition(lastAnchor, 0.0);
+if (pos.x !== 0 || pos.y !== 0 || pos.w !== 1920 || pos.h !== 1080)
+    throw new Error('Fullscreen _reposition drifted offscreen: ' + JSON.stringify(pos));
+restore();
+if (bp._sadeemOrigReposition || bp._sadeemOrigSetPosition)
+    throw new Error('Hook cleanup left patched refs');
+print('FULLSCREEN_REPOSITION_OK');
+"""
+        fs_res = _run_gjs_script(fs_js)
+        self.assertEqual(fs_res.returncode, 0, f"Fullscreen reposition GJS test failed:\n{fs_res.stderr}\n{fs_res.stdout}")
+        self.assertIn("FULLSCREEN_REPOSITION_OK", fs_res.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

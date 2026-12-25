@@ -187,7 +187,7 @@ export class SadeemPanelButton extends PanelMenu.Button {
     _syncFullscreenPlacement() {
         if (this._destroyed || !this.menu || !this.menu.actor) return;
         const m = this._getMonitorRect(); const mode = this._getMenuLayout();
-        if (mode === 'fullscreen') { this.menu.actor.set_position?.(m.x, m.y); this.menu.actor.set_size?.(m.width, Math.max(480, m.height)); }
+        if (mode === 'fullscreen') { this.menu.actor.set_position?.(m.x, m.y); this.menu.actor.set_size?.(m.width, Math.max(480, m.height)); this.menu.actor.translation_x = 0; this.menu.actor.translation_y = 0; Main.layoutManager?.uiGroup?.set_child_above_sibling?.(this.menu.actor, null); }
         else if (mode === 'board' || mode === 'grid' || mode === 'classic' || mode === 'compact') { this.menu._boxPointer?.setPosition?.(this, (mode === 'grid' || mode === 'compact') ? 0.5 : 0.0); }
     }
     _getFavoriteIds() {
