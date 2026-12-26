@@ -39,11 +39,15 @@ export function normalizeLetterBucket(name) {
         return 'أ';
     if (ch === 'ؤ')
         return 'و';
-    if (ch === 'ئ' || ch === 'ى')
+    if (ch === 'ئ' || ch === 'ى' || ch === 'ی' || ch === 'ې' || ch === 'ۍ')
         return 'ي';
+    if (ch === 'ک')
+        return 'ك';
+    if (ch === 'ہ' || ch === 'ۀ')
+        return 'ه';
     if (ch === 'ة')
         return 'ت';
-    if (/[A-Z]/.test(ch) || /[\u0621-\u064A]/.test(ch))
+    if (/[A-Z]/.test(ch) || /[\u0621-\u064A]/.test(ch) || /[\u0679-\u06D3]/.test(ch))
         return ch;
     return '#';
 }

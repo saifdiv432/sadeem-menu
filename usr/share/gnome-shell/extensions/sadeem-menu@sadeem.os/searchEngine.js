@@ -25,10 +25,11 @@ export function normalizeSearchText(input) {
     let text = input
         // Remove Arabic diacritics and tatweel
         .replace(/[\u064B-\u065F\u0670\u06D6-\u06ED\u0640]/g, '')
-        // Normalize common Arabic orthographic variants
+        // Normalize common Arabic, Persian, Urdu, and Pashto orthographic variants
         .replace(/[أإآٱ]/g, 'ا')
-        .replace(/ة/g, 'ه')
-        .replace(/[ىئ]/g, 'ي')
+        .replace(/[ةہۀ]/g, 'ه')
+        .replace(/[ىئئیېۍ]/g, 'ي')
+        .replace(/ک/g, 'ك')
         .replace(/ؤ/g, 'و')
         .replace(/ء/g, '');
 

@@ -1,5 +1,5 @@
 Name:           sadeem-menu
-Version:        %{?pkg_version}%{!?pkg_version:1.2.9}
+Version:        %{?pkg_version}%{!?pkg_version:1.2.10}
 Release:        1
 Summary:        Sadeem Menu — Unified 2D Free-Board & Compact Group Application Menu for GNOME Shell
 License:        GPL-3.0-or-later
@@ -13,7 +13,7 @@ Requires:       glib2
 %description
 Sadeem Menu (sadeem-menu@sadeem.os) is a native GNOME Shell application
 launcher featuring a unified 2D free board, compact foldable smart groups,
-live drag-and-drop reordering, RTL-safe resizing, 10-language i18n, and
+live drag-and-drop reordering, RTL-safe resizing, 18-language i18n, and
 Super_L key binding.
 
 %prep

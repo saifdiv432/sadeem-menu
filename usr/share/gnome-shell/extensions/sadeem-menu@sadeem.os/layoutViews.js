@@ -27,9 +27,9 @@ function getCurrentUserDisplayName() {
         const real = GLib.get_real_name?.();
         if (real && real !== 'Unknown' && real.trim())
             return real.trim();
-        return GLib.get_user_name?.() || 'User';
+        return GLib.get_user_name?.() || I18n.t('default_user');
     } catch (_e) {
-        return 'User';
+        return I18n.t('default_user');
     }
 }
 

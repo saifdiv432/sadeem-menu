@@ -8,7 +8,7 @@ Verifies:
    Clutter.CursorType enum validation + Step 1 input/overlay/scroll fixes.
 3. GSettings schema org.sadeem.menu strict compilation & defaults
    (menu-width=1140, menu-height=680, icon-size-level=2 [64x70..98x104], etc.).
-4. Complete 10-language i18n coverage across all keys referenced in code.
+4. Complete 18-language i18n coverage across all keys referenced in code.
 5. Live GJS execution of tileLayout.js (cell presets 0..4 default 78x84, compact foldable group
    slots <=capacity and >capacity with 2x2 overflow mosaic cluster, computeUnifiedBoardRects,
    placeBoardItemAt collision pushdown, hitTestUnifiedBoard, detectResizeEdge, computeSurfacePosition,
@@ -537,7 +537,7 @@ class TestSadeemMenuTileBoard(unittest.TestCase):
             self.assertTrue(settings.set_int("recently-installed-count", 1))
             self.assertTrue(settings.set_int("recently-installed-count", 4))
 
-    def test_i18n_ten_languages_and_used_keys(self):
+    def test_i18n_eighteen_languages_and_used_keys(self):
         used_keys = set()
         for f in os.listdir(MENU_DIR):
             if not f.endswith(".js"):
@@ -555,37 +555,99 @@ class TestSadeemMenuTileBoard(unittest.TestCase):
             "ctx_extract_to_board",
             "ctx_remove_from_board",
             "ctx_remove_from_group",
+            "default_user",
         }
         self.assertTrue(required_new.issubset(used_keys), f"Missing code usage of keys: {required_new - used_keys}")
 
         used_keys_json = json.dumps(sorted(used_keys))
+        i18n_uri = f"file://{os.path.join(MENU_DIR, 'i18n.js')}"
         script = f"""
-        import * as I18n from 'file://{os.path.join(MENU_DIR, "i18n.js")}';
-        const expectedLangs = ['ar', 'en', 'fr', 'es', 'de', 'tr', 'ru', 'pt', 'it', 'zh'];
-        if (I18n.SUPPORTED_LANGUAGES.length !== 10)
-            throw new Error('Expected 10 supported languages');
+        import * as I18n from '{i18n_uri}';
+        const expectedLangs = [
+            'en', 'ar', 'fr', 'es', 'de', 'tr', 'ru', 'pt', 'it', 'zh',
+            'hi', 'ur', 'ms', 'id', 'fa', 'ps', 'uz', 'tk',
+        ];
+        if (I18n.SUPPORTED_LANGUAGES.length !== 18)
+            throw new Error('Expected 18 supported languages, got ' + I18n.SUPPORTED_LANGUAGES.length);
         for (const lang of expectedLangs) {{
             if (!I18n.SUPPORTED_LANGUAGES.includes(lang) || !I18n.STRINGS[lang])
                 throw new Error('Missing lang: ' + lang);
         }}
-        const keys = new Set([
-            ...Object.keys(I18n.STRINGS.en),
-            ...{used_keys_json},
-        ]);
+        const enKeys = Object.keys(I18n.STRINGS.en).sort();
+        const usedKeys = {used_keys_json};
+        for (const uk of usedKeys) {{
+            if (!enKeys.includes(uk))
+                throw new Error('Used key missing from en: ' + uk);
+        }}
         for (const lang of expectedLangs) {{
-            for (const key of keys) {{
+            const langKeys = Object.keys(I18n.STRINGS[lang]).sort();
+            if (JSON.stringify(langKeys) !== JSON.stringify(enKeys))
+                throw new Error(`Key parity mismatch in ${{lang}}`);
+            for (const key of enKeys) {{
                 const val = I18n.STRINGS[lang]?.[key];
                 if (!val || typeof val !== 'string' || !val.trim())
                     throw new Error(`Missing translation key ${{key}} in ${{lang}}`);
             }}
+            const delMsg = I18n.t('confirm_delete_group', {{ name: 'TestGrp' }}, lang);
+            if (!delMsg.includes('TestGrp'))
+                throw new Error(`Missing {{name}} placeholder in confirm_delete_group for ${{lang}}: ${{delMsg}}`);
         }}
-        if (!I18n.isRtl('ar') || I18n.isRtl('en'))
-            throw new Error('RTL detection mismatch');
-        print('I18N_ALL_TEN_OK:' + keys.size);
+        for (const rtl of ['ar', 'ur', 'fa', 'ps', 'he', 'prs', 'fa_AF', 'ps_AF.UTF-8', 'ur_PK']) {{
+            if (!I18n.isRtl(rtl))
+                throw new Error('Expected isRtl=true for ' + rtl);
+        }}
+        for (const ltr of ['en', 'fr', 'es', 'de', 'tr', 'ru', 'pt', 'it', 'zh', 'hi', 'ms', 'id', 'uz', 'tk']) {{
+            if (I18n.isRtl(ltr))
+                throw new Error('Expected isRtl=false for ' + ltr);
+        }}
+        if (I18n.t('menu_title', {{}}, 'prs') !== I18n.STRINGS.fa.menu_title)
+            throw new Error('prs must map to fa');
+        if (I18n.t('menu_title', {{}}, 'fa_AF') !== I18n.STRINGS.fa.menu_title)
+            throw new Error('fa_AF must map to fa');
+        print('I18N_ALL_EIGHTEEN_OK:' + enKeys.length);
         """
         res = _run_gjs_script(script)
         self.assertEqual(res.returncode, 0, f"GJS i18n check failed:\n{res.stderr}\n{res.stdout}")
-        self.assertIn("I18N_ALL_TEN_OK:", res.stdout)
+        self.assertIn("I18N_ALL_EIGHTEEN_OK:", res.stdout)
+
+        # Verify environment locale resolution & RTL detection for all 4 RTL languages + prs/fa_AF + fallback
+        env_cases = [
+            ({"LC_ALL": "prs_AF.UTF-8"}, "fa", True),
+            ({"LC_ALL": "fa_AF.UTF-8"}, "fa", True),
+            ({"LC_ALL": "ps_AF.UTF-8"}, "ps", True),
+            ({"LC_ALL": "ur_PK.UTF-8"}, "ur", True),
+            ({"LC_ALL": "ar_EG.UTF-8"}, "ar", True),
+            ({"LC_MESSAGES": "uz_UZ@latin"}, "uz", False),
+            ({"LANGUAGE": "ja:prs:en", "LANG": "en_US.UTF-8"}, "fa", True),
+            ({"LANG": "tk_TM.UTF-8"}, "tk", False),
+            ({"LC_ALL": "hi_IN.UTF-8"}, "hi", False),
+            ({"LC_ALL": "ms_MY.UTF-8"}, "ms", False),
+            ({"LC_ALL": "id_ID.UTF-8"}, "id", False),
+            ({"LC_ALL": "xx_ZZ.UTF-8"}, "en", False),
+            ({"LC_ALL": "C"}, "en", False),
+        ]
+        probe = f"""
+        import * as I18n from '{i18n_uri}';
+        print(JSON.stringify({{ lang: I18n.getCurrentLang(), rtl: I18n.isRtl(), title: I18n.t('menu_title') }}));
+        """
+        with tempfile.NamedTemporaryFile("w", suffix=".js", encoding="utf-8", delete=False) as tf:
+            tf.write(probe)
+            ppath = tf.name
+        try:
+            for overrides, exp_lang, exp_rtl in env_cases:
+                env = _gjs_env()
+                for k in ("LC_ALL", "LC_MESSAGES", "LANGUAGE", "LANG"):
+                    env.pop(k, None)
+                env.update(overrides)
+                r = subprocess.run(["gjs", "-m", ppath], capture_output=True, text=True, env=env, timeout=10)
+                self.assertEqual(r.returncode, 0, f"Env case {overrides} failed: {r.stderr}")
+                out = json.loads(r.stdout.strip().splitlines()[-1])
+                self.assertEqual(out["lang"], exp_lang, f"Env {overrides} got {out}")
+                self.assertEqual(out["rtl"], exp_rtl, f"Env {overrides} RTL mismatch: {out}")
+                self.assertTrue(bool(out["title"].strip()))
+        finally:
+            if os.path.exists(ppath):
+                os.unlink(ppath)
 
     def test_unified_2d_board_geometry_slots_and_hit_testing_in_gjs(self):
         script = f"""
@@ -1208,12 +1270,12 @@ class TestSadeemMenuTileBoard(unittest.TestCase):
         if (topRtl.top.y !== 674 || topRtl.top.x !== 14 || topRtl.side.x !== 0 || topRtl.side.y !== 0 || topRtl.corner.x !== 0 || topRtl.corner.y !== 666)
             throw new Error('Top-anchored RTL handle bounds mismatch: ' + JSON.stringify(topRtl));
 
-        // I18n.isRtl supports ar/he/fa/ur and rejects en
-        for (const rtlLang of ['ar', 'he', 'fa', 'ur', 'he_IL.UTF-8']) {{
+        // I18n.isRtl supports ar/ur/fa/ps/he/prs and rejects LTR languages
+        for (const rtlLang of ['ar', 'ur', 'fa', 'ps', 'he', 'prs', 'fa_AF', 'ps_AF.UTF-8', 'he_IL.UTF-8']) {{
             if (!I18n.isRtl(rtlLang))
                 throw new Error('Expected isRtl=true for ' + rtlLang);
         }}
-        if (I18n.isRtl('en') || I18n.isRtl('fr'))
+        if (I18n.isRtl('en') || I18n.isRtl('fr') || I18n.isRtl('hi') || I18n.isRtl('uz') || I18n.isRtl('tk'))
             throw new Error('Expected isRtl=false for LTR language');
 
         // Disabled smart groups must not reserve invisible cells during auto-placement
