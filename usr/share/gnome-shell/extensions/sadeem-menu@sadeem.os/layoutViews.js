@@ -93,6 +93,7 @@ export function installBoxPointerPlacementHook(boxPointer, getPlacement, buttonA
     boxPointer._sadeemOrigSetPosition = origSetPosition;
     let anchor = null;
     let externalRef = null;
+    const isActorLike = (obj) => Boolean(obj && typeof obj.get_transformed_position === 'function' && !obj.is_destroyed?.());
     const ensureAnchor = () => {
         if (anchor)
             return anchor;
@@ -113,7 +114,7 @@ export function installBoxPointerPlacementHook(boxPointer, getPlacement, buttonA
         let tw = 0;
         let hasPos = false;
         try {
-            if (ref && typeof ref.get_transformed_position === 'function') {
+            if (isActorLike(ref)) {
                 const [px, ty] = ref.get_transformed_position();
                 const [pw, th] = typeof ref.get_transformed_size === 'function' ? ref.get_transformed_size() : [ref.width || 0, ref.height || 40];
                 if (Number.isFinite(ty) && (th > 0 || ty > 0 || (isTopAnchored && ty >= m.y))) {
@@ -131,6 +132,24 @@ export function installBoxPointerPlacementHook(boxPointer, getPlacement, buttonA
         } catch (_e) {}
         return { anchorY, anchorH, tx, tw, hasPos };
     };
+    const readEffSize = (p, m) => {
+        const targetW = Math.round(Number(p.menuW) || 0);
+        const targetH = Math.round(Number(p.menuH) || 0);
+        let natW = 0;
+        let natH = 0;
+        try {
+            const pref = typeof boxPointer.get_preferred_size === 'function' ? boxPointer.get_preferred_size() : null;
+            if (pref) {
+                if (Number.isFinite(pref[2]) && pref[2] > 0) natW = Math.round(pref[2]);
+                if (Number.isFinite(pref[3]) && pref[3] > 0) natH = Math.round(pref[3]);
+            }
+        } catch (_e) {}
+        const validNatW = (natW > 0 && (targetW <= 0 || Math.abs(natW - targetW) <= 56)) ? natW : 0;
+        const validNatH = (natH > 0 && (targetH <= 0 || Math.abs(natH - targetH) <= 56)) ? natH : 0;
+        const effW = Math.max(1, Math.min(m.width, validNatW || targetW || natW || 860));
+        const effH = Math.max(1, Math.min(m.height, validNatH || targetH || natH || 540));
+        return { effW, effH };
+    };
     const syncAnchor = (srcActor) => {
         const a = ensureAnchor();
         const p = getPlacement?.();
@@ -142,72 +161,120 @@ export function installBoxPointerPlacementHook(boxPointer, getPlacement, buttonA
         if (p.mode === 'fullscreen') {
             a.set_position?.(Math.floor(m.x), isTopAnchored ? Math.floor(m.y) : Math.floor(m.y + m.height));
             a.set_size?.(1, 0);
-            return { anchor: a, alignment: 0.0, isFullscreen: true, monitor: m };
+            return {
+                anchor: a, alignment: 0.0, isFullscreen: true, monitor: m,
+                resX: Math.floor(m.x), resY: Math.floor(m.y), effW: m.width, effH: Math.max(480, m.height),
+            };
         }
-        if (srcActor && srcActor !== a && srcActor !== buttonActor && !srcActor.is_destroyed?.())
+        // Only accept genuine Clutter.Actor refs (never Clutter.ActorBox passed by GNOME 51 _reposition!)
+        if (isActorLike(srcActor) && srcActor !== a && srcActor !== buttonActor)
             externalRef = srcActor;
-        else if (externalRef?.is_destroyed?.() || (externalRef && buttonActor && typeof externalRef.contains === 'function' && !externalRef.contains(buttonActor)))
+        else if (!isActorLike(externalRef) || (buttonActor && typeof externalRef.contains === 'function' && !externalRef.contains(buttonActor)))
             externalRef = null;
-        let ref = (srcActor && srcActor !== a) ? srcActor : (externalRef || buttonActor);
+        let ref = (isActorLike(srcActor) && srcActor !== a) ? srcActor : (externalRef || buttonActor);
         if (ref === buttonActor) {
-            if (externalRef && !externalRef.is_destroyed?.())
+            if (isActorLike(externalRef))
                 ref = externalRef;
             else if (buttonActor?.get_parent?.()?.has_style_class_name?.('sadeem-bar-start-pill'))
                 ref = buttonActor.get_parent();
         }
+        let gap = 6;
+        try {
+            const g = boxPointer.get_theme_node?.()?.get_length?.('-boxpointer-gap');
+            if (Number.isFinite(g) && g >= 0) gap = g;
+        } catch (_e) {}
+        const computeResY = (anchorY, anchorH, effH) => {
+            const rawY = isTopAnchored ? (anchorY + anchorH + gap) : (anchorY - effH - gap);
+            return Math.round(Math.max(m.y + 4, Math.min(m.y + m.height - effH - 4, rawY)));
+        };
         if (p.mode === 'grid' || p.mode === 'compact') {
             const { anchorY, anchorH } = readRefBounds(ref, m, isTopAnchored);
-            a.set_position?.(Math.floor(m.x + m.width / 2), anchorY);
+            const { effW, effH } = readEffSize(p, m);
+            const anchorX = Math.floor(m.x + m.width / 2);
+            const resX = Math.round(Math.max(m.x + 8, Math.min(m.x + m.width - 8 - effW, m.x + (m.width - effW) / 2)));
+            const resY = computeResY(anchorY, anchorH, effH);
+            a.set_position?.(anchorX, anchorY);
             a.set_size?.(1, anchorH);
-            return { anchor: a, alignment: 0.5, isFullscreen: false, monitor: m };
+            return { anchor: a, alignment: 0.5, isFullscreen: false, monitor: m, resX, resY, effW, effH };
         }
         if (p.mode === 'board' || p.mode === 'classic') {
             const { anchorY, anchorH, tx, tw, hasPos } = readRefBounds(ref, m, isTopAnchored);
             if (!hasPos)
                 return null;
-            const targetW = Math.round(Number(p.menuW) || 0);
-            let natW = 0;
-            try {
-                const pref = typeof boxPointer.get_preferred_size === 'function' ? boxPointer.get_preferred_size() : null;
-                if (pref && Number.isFinite(pref[2]) && pref[2] > 0)
-                    natW = Math.round(pref[2]);
-            } catch (_e) {}
-            const validNatW = (natW > 0 && (targetW <= 0 || Math.abs(natW - targetW) <= 56)) ? natW : 0;
-            const effW = Math.max(1, validNatW || targetW || natW);
+            const { effW, effH } = readEffSize(p, m);
             const isRtl = Boolean(p.isRtl ?? (boxPointer.text_direction === 2 || boxPointer.get_text_direction?.() === 2));
             const rawCenterX = isRtl ? (tx + tw - effW / 2) : (tx + effW / 2);
             const halfW = Math.min(effW / 2, m.width / 2);
             const minCenter = m.x + halfW;
             const maxCenter = m.x + m.width - halfW;
             const anchorX = Math.round(Math.max(minCenter, Math.min(maxCenter, rawCenterX)));
+            const rawX = isRtl ? (tx + tw - effW) : tx;
+            const resX = Math.round(Math.max(m.x + 8, Math.min(m.x + m.width - 8 - effW, rawX)));
+            const resY = computeResY(anchorY, anchorH, effH);
             a.set_position?.(anchorX, anchorY);
             a.set_size?.(1, anchorH);
-            return { anchor: a, alignment: 0.5, isFullscreen: false, monitor: m };
+            return { anchor: a, alignment: 0.5, isFullscreen: false, monitor: m, resX, resY, effW, effH };
         }
         return null;
+    };
+    const stageToParentOrigin = (bp, resX, resY) => {
+        try {
+            let parent = bp.get_parent?.();
+            let guard = 0;
+            while (parent && guard++ < 16) {
+                if (typeof parent.transform_stage_point === 'function') {
+                    const [ok, px, py] = parent.transform_stage_point(resX, resY);
+                    if (ok && Number.isFinite(px) && Number.isFinite(py))
+                        return [Math.floor(px), Math.floor(py)];
+                }
+                parent = parent.get_parent?.();
+            }
+        } catch (_e) {}
+        return [Math.floor(resX), Math.floor(resY)];
     };
     ensureAnchor();
     const origReposition = typeof boxPointer._reposition === 'function' ? boxPointer._reposition : null;
     let inReposition = false;
     if (origReposition && !boxPointer._sadeemOrigReposition) {
         boxPointer._sadeemOrigReposition = origReposition;
-        boxPointer._reposition = function (sourceActor, alignment) {
+        boxPointer._reposition = function (arg0, arg1) {
             if (inReposition) {
-                origReposition.call(this, sourceActor, alignment);
+                origReposition.call(this, arg0, arg1);
                 return;
             }
             inReposition = true;
+            const isAllocBox = Boolean(arg0 && typeof arg0.set_origin === 'function');
             try {
                 const p = getPlacement?.();
                 if (p?.mode === 'fullscreen' && p.monitor) {
                     const m = p.monitor;
+                    const [fx, fy] = stageToParentOrigin(this, Math.floor(m.x), Math.floor(m.y));
+                    if (isAllocBox) {
+                        arg0.set_origin(fx, fy);
+                        arg0.set_size?.(m.width, Math.max(480, m.height));
+                    }
                     this.set_position?.(Math.floor(m.x), Math.floor(m.y));
                     this.set_size?.(m.width, Math.max(480, m.height));
                     if ('translation_x' in this) this.translation_x = 0;
                     if ('translation_y' in this) this.translation_y = 0;
                     return;
                 }
-                const res = syncAnchor(sourceActor);
+                if (isAllocBox) {
+                    // GNOME 51 real BoxPointer._reposition(allocationBox): never pass allocationBox as sourceActor!
+                    const res = syncAnchor(null);
+                    if (res) {
+                        this._sourceActor = res.anchor;
+                        this._arrowAlignment = res.alignment;
+                    }
+                    origReposition.call(this, arg0);
+                    if (res && Number.isFinite(res.resX) && Number.isFinite(res.resY)) {
+                        const [ox, oy] = stageToParentOrigin(this, res.resX, res.resY);
+                        arg0.set_origin(ox, oy);
+                    }
+                    return;
+                }
+                // Legacy 2-arg mock path: _reposition(sourceActor, alignment)
+                const res = syncAnchor(arg0);
                 if (res && !res.isFullscreen) {
                     origReposition.call(this, res.anchor, res.alignment);
                     return;
@@ -216,7 +283,7 @@ export function installBoxPointerPlacementHook(boxPointer, getPlacement, buttonA
             finally {
                 inReposition = false;
             }
-            origReposition.call(this, sourceActor, alignment);
+            origReposition.call(this, arg0, arg1);
         };
     }
     boxPointer.setPosition = function (sourceActor, alignment) {

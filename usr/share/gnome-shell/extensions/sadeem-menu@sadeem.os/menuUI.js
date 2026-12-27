@@ -58,7 +58,7 @@ export class SadeemPanelButton extends PanelMenu.Button {
         this.menu.actor.add_style_class_name('sadeem-popup-menu');
         if (this.menu._boxPointer) {
             this.menu._boxPointer.style = '-arrow-base: 0px; -arrow-rise: 0px; -boxpointer-gap: 6px; -arrow-border-radius: 20px;';
-            this._restoreBoxPointer = installBoxPointerPlacementHook(this.menu._boxPointer, () => (this._destroyed ? null : { mode: this._getMenuLayout(), monitor: this._getMonitorRect(), menuW: this._currentMenuW, isRtl: this._isRtl }), this, Main.layoutManager?.uiGroup);
+            this._restoreBoxPointer = installBoxPointerPlacementHook(this.menu._boxPointer, () => (this._destroyed ? null : { mode: this._getMenuLayout(), monitor: this._getMonitorRect(), menuW: this._currentMenuW, menuH: this._currentMenuH, isRtl: this._isRtl }), this, Main.layoutManager?.uiGroup);
         }
 
         this._buildMenuContents();
@@ -127,7 +127,7 @@ export class SadeemPanelButton extends PanelMenu.Button {
 
     _connectSignals() {
         this._openStateSigId = this.menu.connect('open-state-changed', (_m, isOpen) => (isOpen ? this._onMenuOpened() : this._onMenuClosed()));
-        this._keyPressSigId = this.menu.actor.connect('key-press-event', (_a, ev) => this._onMenuKeyPress(ev));
+        this._keyPressSigId = this.menu.actor.connect('key-press-event', (_a, ev) => this._onSadeemMenuKeyPress(ev));
         for (const k of ['menu-layout', 'icon-size-level', 'show-all-apps-sidebar', 'show-most-used', 'show-recently-installed', 'most-used-count', 'recently-installed-count', 'bottom-section-count', 'auto-categorize', 'disabled-smart-groups', 'layout-config', 'menu-width', 'menu-height', 'grid-width', 'grid-height']) {
             this._settingSignals.push(this._settings.connect(`changed::${k}`, () => {
                 if (k === 'disabled-smart-groups') this._syncRestoredSmartGroups();
@@ -388,8 +388,8 @@ export class SadeemPanelButton extends PanelMenu.Button {
         else if (sel.type === 'file') { this.menu.close(BoxPointer.PopupAnimation.NONE); this._searchEngine.activateFileResult(sel.fileResult, this._activeSearchText || '', global.create_app_launch_context(global.get_current_time(), -1)); }
     }
 
-    _onMenuKeyPress(ev) {
-        const sym = ev.get_key_symbol();
+    _onSadeemMenuKeyPress(ev) {
+        if (!ev || typeof ev.get_key_symbol !== 'function') return Clutter.EVENT_PROPAGATE; const sym = ev.get_key_symbol();
         if (sym === Clutter.KEY_Escape) {
             if (this._contextMenu.isOpen) { this._contextMenu.close(); return Clutter.EVENT_STOP; }
             if (this._groupModal.isOpen) { this._groupModal.close(); return Clutter.EVENT_STOP; }

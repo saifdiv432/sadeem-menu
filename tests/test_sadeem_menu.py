@@ -2131,6 +2131,149 @@ print('LAYOUT_SWITCH_ANCHOR_OK');
         self.assertEqual(sw_res.returncode, 0, f"Layout-switch anchor GJS test failed:\n{sw_res.stderr}\n{sw_res.stdout}")
         self.assertIn("LAYOUT_SWITCH_ANCHOR_OK", sw_res.stdout)
 
+    def test_v1211_gnome51_allocation_box_reposition_ltr_rtl_all_layouts_and_keypress_safety(self):
+        from pathlib import Path
+        ext_dir = Path(__file__).resolve().parent.parent / "usr/share/gnome-shell/extensions/sadeem-menu@sadeem.os"
+        lv_src = (ext_dir / "layoutViews.js").read_text(encoding="utf-8")
+        ui_src = (ext_dir / "menuUI.js").read_text(encoding="utf-8")
+
+        self.assertLess(len(ui_src.splitlines()), 450)
+        self.assertIn("_onSadeemMenuKeyPress(", ui_src)
+        self.assertNotIn("_onMenuKeyPress(", ui_src)
+
+        patch_src = lv_src[lv_src.index("export function installBoxPointerPlacementHook"):lv_src.index("export function computeLayoutGeometry")].replace("export function ", "function ")
+        g51_js = patch_src + """
+// Simulate REAL GNOME 51 Clutter.ActorBox where .contains(x, y) THROWS when called with 1 arg!
+class FakeActorBox {
+    constructor() { this.x1 = 0; this.y1 = 0; this.w = 0; this.h = 0; }
+    set_origin(x, y) { this.x1 = x; this.y1 = y; }
+    set_size(w, h) { this.w = w; this.h = h; }
+    contains(x, y) {
+        if (arguments.length < 2)
+            throw new Error('Too few arguments to method Clutter.ActorBox.contains: expected 2, got ' + arguments.length);
+        return false;
+    }
+}
+let mode = 'grid';
+let isRtl = false;
+let menuW = 860, menuH = 540;
+let pillX = 584, pillY = 1020; // English LTR Archipelago S-button on 1920x1080
+let lastSetPosSrc = null, lastSetPosAlign = null;
+const pill = {
+    mapped: true,
+    has_style_class_name(cls) { return cls === 'sadeem-bar-start-pill'; },
+    contains(c) { return c === sButton; },
+    get_transformed_position() { return [pillX, pillY]; },
+    get_transformed_size() { return [32, 44]; },
+};
+const sButton = {
+    mapped: true,
+    get_parent() { return pill; },
+    get_transformed_position() { return [pillX, pillY]; },
+    get_transformed_size() { return [32, 44]; },
+};
+const fakeParent = {
+    transform_stage_point(sx, sy) { return [true, sx, sy]; },
+    get_parent() { return null; },
+};
+const bp = {
+    _arrowSide: 2, // St.Side.BOTTOM
+    _sourceActor: sButton,
+    _arrowAlignment: 0.0,
+    translation_x: 0,
+    translation_y: 0,
+    get_parent() { return fakeParent; },
+    get_theme_node() { return { get_length(n) { return n === '-boxpointer-gap' ? 6 : 0; } }; },
+    get_preferred_size() { return [0, 0, menuW, menuH]; },
+    set_position() {},
+    set_size() {},
+    setPosition(src, align) {
+        this._sourceActor = src;
+        this._arrowAlignment = align;
+        lastSetPosSrc = src;
+        lastSetPosAlign = align;
+    },
+    _reposition(allocationBox) {
+        // Real GNOME 51 _reposition takes ONLY allocationBox!
+        if (!(allocationBox instanceof FakeActorBox))
+            throw new Error('Expected FakeActorBox in origReposition, got ' + typeof allocationBox);
+        // Simulate stale BoxPointer calculation before our override
+        allocationBox.set_origin(168, 470);
+    },
+};
+const restore = installBoxPointerPlacementHook(
+    bp,
+    () => ({ mode, isRtl, menuW, menuH, monitor: { x: 0, y: 0, width: 1920, height: 1080 } }),
+    sButton,
+    { add_child() {}, remove_child() {} },
+    () => ({
+        x: 0, y: 0, w: 1, h: 1,
+        set_position(x, y) { this.x = x; this.y = y; },
+        set_size(w, h) { this.w = w; this.h = h; },
+        destroy() {},
+    }),
+);
+
+// 1. Reproduce the EXACT bug sequence: _reposition(FakeActorBox) -> then setPosition(sButton, 0.5) -> then _reposition(FakeActorBox)!
+for (const rtl of [false, true]) {
+    isRtl = rtl;
+    pillX = rtl ? 1304 : 584;
+    for (const m of ['grid', 'compact']) {
+        mode = m;
+        menuW = m === 'grid' ? 860 : 660;
+        menuH = 540;
+        bp.setPosition(pill, 0.0);
+        const box1 = new FakeActorBox();
+        bp._reposition(box1);
+        // Now mimic menuUI._syncFullscreenPlacement calling setPosition(sButton, 0.5) AFTER _reposition!
+        bp.setPosition(sButton, 0.5);
+        if (lastSetPosSrc === sButton)
+            throw new Error(`externalRef corrupted by ActorBox! Fell back to sButton in ${m} rtl=${rtl}`);
+        const box2 = new FakeActorBox();
+        bp._reposition(box2);
+        const expectedCenterX = Math.round((1920 - menuW) / 2);
+        const expectedY = 1020 - menuH - 6;
+        if (box2.x1 !== expectedCenterX || box2.y1 !== expectedY)
+            throw new Error(`Centered layout ${m} (rtl=${rtl}) drifted: got (${box2.x1},${box2.y1}) expected (${expectedCenterX},${expectedY})`);
+    }
+    for (const m of ['board', 'classic']) {
+        mode = m;
+        menuW = m === 'board' ? 1140 : 680;
+        menuH = 600;
+        bp.setPosition(pill, 0.0);
+        const box = new FakeActorBox();
+        bp._reposition(box);
+        const expectedX = rtl ? (pillX + 32 - menuW) : pillX;
+        if (box.x1 !== expectedX)
+            throw new Error(`Anchored layout ${m} (rtl=${rtl}) misaligned: got ${box.x1} expected ${expectedX}`);
+    }
+    // Fullscreen covers full monitor at (0,0)
+    mode = 'fullscreen';
+    menuW = 1920; menuH = 1080;
+    const fsBox = new FakeActorBox();
+    bp._reposition(fsBox);
+    if (fsBox.x1 !== 0 || fsBox.y1 !== 0 || fsBox.w !== 1920 || fsBox.h !== 1080)
+        throw new Error(`Fullscreen allocation mismatch (rtl=${rtl}): ` + JSON.stringify(fsBox));
+}
+
+// 2. Top bar positioning places menu cleanly below top bar!
+bp._arrowSide = 0; // St.Side.TOP
+pillY = 0;
+isRtl = false;
+mode = 'grid';
+menuW = 860; menuH = 540;
+const topBox = new FakeActorBox();
+bp._reposition(topBox);
+if (topBox.x1 !== 530 || topBox.y1 !== 50)
+    throw new Error(`Top-bar grid mismatch: got (${topBox.x1},${topBox.y1}) expected (530,50)`);
+
+restore();
+print('GNOME51_ALLOCBOX_ALL_LAYOUTS_OK');
+"""
+        g51_res = _run_gjs_script(g51_js)
+        self.assertEqual(g51_res.returncode, 0, f"GNOME 51 ActorBox test failed:\n{g51_res.stderr}\n{g51_res.stdout}")
+        self.assertIn("GNOME51_ALLOCBOX_ALL_LAYOUTS_OK", g51_res.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

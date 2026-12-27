@@ -1,5 +1,5 @@
 Name:           sadeem-menu
-Version:        %{?pkg_version}%{!?pkg_version:1.2.10}
+Version:        %{?pkg_version}%{!?pkg_version:1.2.11}
 Release:        1
 Summary:        Sadeem Menu — Unified 2D Free-Board & Compact Group Application Menu for GNOME Shell
 License:        GPL-3.0-or-later
@@ -58,6 +58,11 @@ install -D -m 0644 usr/share/glib-2.0/schemas/org.sadeem.menu.gschema.xml \
 %{_datadir}/glib-2.0/schemas/org.sadeem.menu.gschema.xml
 
 %changelog
+* Sun Dec 27 2026 Sadeem OS <saifdiv432@users.noreply.github.com> - 1.2.11-1
+- Fix GNOME 51 BoxPointer._reposition(allocationBox) signature mismatch that corrupted externalRef with Clutter.ActorBox and shifted Grid/Compact menus off-center onto the S button in LTR/English
+- Compute exact stage-to-parent origin directly inside _reposition(allocationBox) for all 5 layouts across LTR & RTL, top & bottom bars
+- Rename _onMenuKeyPress to _onSadeemMenuKeyPress to prevent collision with PanelMenu.Button._onMenuKeyPress() in GNOME 51
+
 * Fri Dec 04 2026 Sadeem OS <saifdiv432@users.noreply.github.com> - 1.1.1-1
 - Sync All Apps sidebar explicit show/hide state cleanly when returning to board layout and update toggle button on first click
 - Remove permanent boxes/borders around grid icons, compact cell spacing to 6-8 columns, fix fullscreen full-monitor bounds & safe bottom padding
