@@ -187,7 +187,7 @@ class TestSadeemMenuTileBoard(unittest.TestCase):
                 self.assertIsNotNone(m_opacity, "_syncSurfaceOpacity missing in menuUI.js")
                 self.assertIn("background-color: rgba(", m_opacity.group(1))
                 self.assertIn("this.menu?.box", m_opacity.group(1))
-                self.assertIn("10, 100", m_opacity.group(1))
+                self.assertIn("55, 100", m_opacity.group(1))
                 m_theme = re.search(r"_syncTheme\(\)\s*\{([\s\S]*?)\n    \}", code)
                 self.assertIsNotNone(m_theme)
                 self.assertIn("this._syncSurfaceOpacity()", m_theme.group(1))

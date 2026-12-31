@@ -178,11 +178,7 @@ export function installBoxPointerPlacementHook(boxPointer, getPlacement, buttonA
             else if (buttonActor?.get_parent?.()?.has_style_class_name?.('sadeem-bar-start-pill'))
                 ref = buttonActor.get_parent();
         }
-        let gap = 6;
-        try {
-            const g = boxPointer.get_theme_node?.()?.get_length?.('-boxpointer-gap');
-            if (Number.isFinite(g) && g >= 0) gap = g;
-        } catch (_e) {}
+        const gap = 6;
         const computeResY = (anchorY, anchorH, effH) => {
             const rawY = isTopAnchored ? (anchorY + anchorH + gap) : (anchorY - effH - gap);
             return Math.round(Math.max(m.y + 4, Math.min(m.y + m.height - effH - 4, rawY)));
@@ -394,12 +390,14 @@ export function computeLayoutGeometry(layoutMode, {
         };
     }
 
+    const propW = Math.min(desiredWidth || 1140, Math.max(560, Math.round(waW * 0.72)));
+    const propH = Math.min(desiredHeight || 680, Math.max(460, Math.round(waH * 0.78)));
     const baseGeom = TileLayout.computeMenuGeometry({
         workAreaWidth: waW,
         workAreaHeight: waH,
         showAllAppsSidebar,
-        desiredWidth,
-        desiredHeight,
+        desiredWidth: propW,
+        desiredHeight: propH,
     });
     return {
         ...baseGeom,
@@ -754,8 +752,7 @@ export class LayoutViewsContainer extends St.BoxLayout {
             });
         }
         this.add_child(scroll);
-        if (!isFullscreen)
-            this.add_child(this._buildCleanFooter(opts, { includeUser: false, includeSettings: true }));
+        this.add_child(this._buildCleanFooter(opts, { includeUser: false, includeSettings: true }));
     }
 
     _renderCompact(records, opts) {
@@ -841,8 +838,8 @@ export class LayoutViewsContainer extends St.BoxLayout {
             });
         const grid = this._buildIconGridBox(pinned, {
             containerW,
-            tileW: 90,
-            tileH: 84,
+            tileW: 102,
+            tileH: 88,
             iconSize: 38,
             gap: 6,
             large: false,

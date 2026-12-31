@@ -207,8 +207,8 @@ export class SadeemPanelButton extends PanelMenu.Button {
     _syncSurfaceOpacity() {
         const raw = this._settings?.get_int('menu-opacity');
         const mode = this._getMenuLayout();
-        const effRaw = mode === 'fullscreen' ? Math.min(raw || 96, 86) : (raw || 96);
-        const alpha = (TileLayout.clampNumber(Number.isFinite(effRaw) ? effRaw : 96, 10, 100) / 100).toFixed(2);
+        const effRaw = mode === 'fullscreen' ? Math.min(raw || 96, 88) : (raw || 96);
+        const alpha = (TileLayout.clampNumber(Number.isFinite(effRaw) ? effRaw : 96, 55, 100) / 100).toFixed(2);
         const rgb = this._isLightTheme ? '248, 248, 250' : '28, 28, 32';
         const fsCss = mode === 'fullscreen' ? ' border-radius: 0px; border: none; padding: 0px; margin: 0px;' : '';
         if (this.menu?.box) this.menu.box.style = `background-color: rgba(${rgb}, ${alpha});${fsCss}`;
