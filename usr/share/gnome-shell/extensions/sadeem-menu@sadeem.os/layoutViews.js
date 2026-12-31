@@ -684,7 +684,7 @@ export class LayoutViewsContainer extends St.BoxLayout {
 
         footer.add_child(new St.Widget({ x_expand: true }));
 
-        if (opts?.showPowerButtons || includeUser) {
+        if (opts?.showPowerButtons) {
             const powerBox = new St.BoxLayout({ orientation: Clutter.Orientation.HORIZONTAL, style_class: 'sadeem-menu-power-box' });
             const sysActions = SystemActions.getDefault();
             for (const d of [
