@@ -10,6 +10,7 @@ import * as AppFavorites from 'resource:///org/gnome/shell/ui/appFavorites.js';
 
 import { classifyUninstallableDesktop } from './appData.js';
 import * as I18n from './i18n.js';
+import * as Motion from './motion.js';
 import * as TileLayout from './tileLayout.js';
 
 const CORE_CRITICAL_EXCLUSIONS = new Set([
@@ -437,7 +438,8 @@ export class ContextMenuOverlay extends St.Widget {
         this.visible = true;
         this._isOpen = true;
         this.set_child_above_sibling(this._menuBox, this._dismissBackdrop);
-        this._reposition();
+        const pivot = this._reposition();
+        Motion.animateContextEnter(this._menuBox, pivot);
     }
 
     _clearRepositionIdle() {
@@ -471,19 +473,25 @@ export class ContextMenuOverlay extends St.Widget {
             const x = Math.round(TileLayout.clampNumber(rawX, 8, Math.max(8, this._containerW - menuW - 8)));
             const y = Math.round(TileLayout.clampNumber(rawY, 8, Math.max(8, this._containerH - menuH - 8)));
             this._menuBox.set_position(x, y);
+            return {
+                pivotX: this._isRtl ? (x < this._anchorX ? 1.0 : 0.0) : (x >= this._anchorX ? 0.0 : 1.0),
+                pivotY: y < this._anchorY ? 1.0 : 0.0,
+            };
         } catch (_e) {}
+        return { pivotX: this._isRtl ? 1.0 : 0.0, pivotY: 0.0 };
     }
 
     _reposition() {
         if (!this._isOpen)
-            return;
-        this._updateCardPosition();
+            return { pivotX: this._isRtl ? 1.0 : 0.0, pivotY: 0.0 };
+        const pivot = this._updateCardPosition();
         this._clearRepositionIdle();
         this._repositionIdleId = GLib.idle_add(GLib.PRIORITY_DEFAULT, () => {
             this._repositionIdleId = null;
             this._updateCardPosition();
             return GLib.SOURCE_REMOVE;
         });
+        return pivot;
     }
 
     _buildActionButton(labelText, onActivate, styleClass = 'sadeem-context-item') {
@@ -609,22 +617,24 @@ export class ContextMenuOverlay extends St.Widget {
         }
     }
 
-    close() {
+    close(immediate = false) {
         this._clearRepositionIdle();
         this._clearCleanupIdle();
         this._isOpen = false;
-        this.visible = false;
-        this._cleanupIdleId = GLib.idle_add(GLib.PRIORITY_DEFAULT, () => {
-            this._cleanupIdleId = null;
-            if (!this._isOpen)
-                this._menuBox?.destroy_all_children();
-            return GLib.SOURCE_REMOVE;
-        });
+        Motion.animateContextExit(this, this._menuBox, () => {
+            this._cleanupIdleId = GLib.idle_add(GLib.PRIORITY_DEFAULT, () => {
+                this._cleanupIdleId = null;
+                if (!this._isOpen)
+                    this._menuBox?.destroy_all_children();
+                return GLib.SOURCE_REMOVE;
+            });
+        }, immediate);
     }
 
     destroy() {
         this._clearRepositionIdle();
         this._clearCleanupIdle();
+        this._menuBox?.remove_all_transitions?.();
         this._isOpen = false;
         this.visible = false;
         this._menuBox?.destroy_all_children();

@@ -17,7 +17,7 @@ import { BottomStripView, MenuPromptBars, MenuTooltipOverlay, bindTooltip, loadS
 import { ContextMenuOverlay, buildBackgroundMenuItems, buildGroupAppMenuItems, buildGroupCardMenuItems, buildLooseAppMenuItems, buildSidebarAppMenuItems, launchUninstaller, queryLayeredPackagesAsync } from './contextMenu.js';
 import { DragManager, applyBoardDrop } from './dragManager.js';
 import { GroupModalOverlay } from './groupModal.js';
-import * as I18n from './i18n.js';
+import * as I18n from './i18n.js'; import * as Motion from './motion.js';
 import { LayoutViewsContainer, collectPinnedRecords, computeLayoutGeometry, installBoxPointerPlacementHook } from './layoutViews.js';
 import { ResizeOverlay, getResizeLimitsForLayout } from './resizeManager.js';
 import { SidebarView } from './sidebarView.js';
@@ -49,16 +49,13 @@ export class SadeemPanelButton extends PanelMenu.Button {
         try { this._prevDisabledSmart = new Set(this._settings.get_strv('disabled-smart-groups') || []); } catch (_e) { this._prevDisabledSmart = new Set(); }
 
         const box = new St.BoxLayout({ orientation: Clutter.Orientation.HORIZONTAL, style_class: 'panel-status-menu-box' });
-        box.add_child(new St.Icon({
-            gicon: loadSadeemPanelGicon(), fallback_icon_name: 'start-here-symbolic',
-            icon_size: 24, style_class: 'sadeem-menu-panel-icon', y_align: Clutter.ActorAlign.CENTER, reactive: false,
-        }));
+        box.add_child(new St.Icon({ gicon: loadSadeemPanelGicon(), fallback_icon_name: 'start-here-symbolic', icon_size: 24, style_class: 'sadeem-menu-panel-icon', y_align: Clutter.ActorAlign.CENTER, reactive: false }));
         this.add_child(box);
 
         this.menu.actor.add_style_class_name('sadeem-popup-menu');
         if (this.menu._boxPointer) {
             this.menu._boxPointer.style = '-arrow-base: 0px; -arrow-rise: 0px; -boxpointer-gap: 6px; -arrow-border-radius: 20px;';
-            this._restoreBoxPointer = installBoxPointerPlacementHook(this.menu._boxPointer, () => (this._destroyed ? null : { mode: this._getMenuLayout(), monitor: this._getMonitorRect(), menuW: this._currentMenuW, menuH: this._currentMenuH, isRtl: this._isRtl }), this, Main.layoutManager?.uiGroup);
+            this._restoreBoxPointer = installBoxPointerPlacementHook(this.menu._boxPointer, () => (this._destroyed ? null : { mode: this._getMenuLayout(), monitor: this._getMonitorRect(), menuW: this._currentMenuW, menuH: this._currentMenuH, isRtl: this._isRtl }), this, Main.layoutManager?.uiGroup); this._restorePopupMotion = Motion.installMenuPopupMotion(this.menu._boxPointer, () => (this._destroyed ? null : { isTopAnchored: (this.menu?._boxPointer?._arrowSide ?? this.menu?._arrowSide) === St.Side.TOP, isRtl: this._isRtl, mode: this._getMenuLayout(), menuW: this._currentMenuW, buttonActor: this }));
         }
 
         this._buildMenuContents();
@@ -131,7 +128,7 @@ export class SadeemPanelButton extends PanelMenu.Button {
         for (const k of ['menu-layout', 'icon-size-level', 'show-all-apps-sidebar', 'show-most-used', 'show-recently-installed', 'most-used-count', 'recently-installed-count', 'bottom-section-count', 'auto-categorize', 'disabled-smart-groups', 'layout-config', 'menu-width', 'menu-height', 'grid-width', 'grid-height']) {
             this._settingSignals.push(this._settings.connect(`changed::${k}`, () => {
                 if (k === 'disabled-smart-groups') this._syncRestoredSmartGroups();
-                if (k === 'menu-layout') { this._viewMode = 'home'; this._activeSearchText = ''; this._sidebarDirty = true; this._layoutView?.resetTransientState(); if (this._searchEntry?.get_text()) this._searchEntry.set_text(''); }
+                if (k === 'menu-layout') { this._viewMode = 'home'; this._activeSearchText = ''; this._sidebarDirty = true; this._layoutView?.resetTransientState(); if (this._searchEntry?.get_text()) this._searchEntry.set_text(''); if (this.menu?.isOpen) Motion.crossfadeViewActor(this._mainBody); }
                 if (['menu-layout', 'icon-size-level', 'auto-categorize', 'disabled-smart-groups', 'layout-config', 'show-all-apps-sidebar'].includes(k)) this._boardDirty = true;
                 if (k === 'show-all-apps-sidebar') this._sidebarDirty = true;
                 if (['show-most-used', 'show-recently-installed', 'most-used-count', 'recently-installed-count', 'bottom-section-count'].includes(k)) this._stripKey = '';
@@ -262,7 +259,7 @@ export class SadeemPanelButton extends PanelMenu.Button {
 
     _onMenuClosed() {
         if (this._seenRefreshTimerId) { GLib.source_remove(this._seenRefreshTimerId); this._seenRefreshTimerId = 0; } if (this._focusIdleId) { GLib.source_remove(this._focusIdleId); this._focusIdleId = null; } if (this._fsIdleId) { GLib.source_remove(this._fsIdleId); this._fsIdleId = null; } this._dragManager?.cancel(); this._resizeOverlay?.cancel();
-        if (this._contextMenu.isOpen) this._contextMenu.close(); if (this._groupModal.isOpen) this._groupModal.close(); this._hideTooltip();
+        if (this._contextMenu.isOpen) this._contextMenu.close(true); if (this._groupModal.isOpen) this._groupModal.close(true); this._hideTooltip();
         this._cancelSearchDebounce(); this._searchEngine.cancelPending(); this._promptBars.hideAll();
     }
 
@@ -361,9 +358,9 @@ export class SadeemPanelButton extends PanelMenu.Button {
         this._clearSearchIcon.visible = text.length > 0;
         this._searchEntry[text.length > 0 ? 'add_style_class_name' : 'remove_style_class_name']('sadeem-search-active');
         this._cancelSearchDebounce(); this._searchEngine.cancelPending();
-        if (!trimmed) { if (this._viewMode === 'search') { this._viewMode = 'home'; if (this._getMenuLayout() === 'classic' && this._layoutView.restoreClassicAppsList?.(this._getRecords())) { this._layoutDirty = false; this._layoutView.focusClassicSearch(); } else { this.renderCurrentView(); } } return; }
-        this._viewMode = 'search'; this._boardDirty = true; this._layoutDirty = true; this._groupModal.close(); this._bottomStrip.setStripVisible(false);
-        const records = this._getRecords(); const host = this._activeSearchHost();
+        if (!trimmed) { if (this._viewMode === 'search') { this._viewMode = 'home'; Motion.crossfadeViewActor(this._activeSearchHost()); if (this._getMenuLayout() === 'classic' && this._layoutView.restoreClassicAppsList?.(this._getRecords())) { this._layoutDirty = false; this._layoutView.focusClassicSearch(); } else { this.renderCurrentView(); } } return; }
+        const enteredSearch = this._viewMode !== 'search'; this._viewMode = 'search'; this._boardDirty = true; this._layoutDirty = true; this._groupModal.close(); this._bottomStrip.setStripVisible(false);
+        const records = this._getRecords(); const host = this._activeSearchHost(); if (enteredSearch) Motion.crossfadeViewActor(host);
         const appResults = this._searchEngine.searchApps(records, trimmed, 14);
         const renderFn = (files, pending) => host.renderSearch(appResults, files, pending, {
             onLaunchApp: (r, d) => this._launchApp(r, d), onAppContext: (r, sx, sy) => this._openSidebarAppCtx(r, sx, sy, records),
@@ -439,7 +436,7 @@ export class SadeemPanelButton extends PanelMenu.Button {
         if (this._destroyed) return;
         this._destroyed = true; this._onMenuClosed();
         this._dragManager?.destroy(); this._dragManager = null; for (const c of [this._bottomStrip, this._sidebarView, this._groupModal, this._contextMenu, this._boardView, this._layoutView, this._resizeOverlay, this._tooltipLayer, this._promptBars]) { try { c?.destroy?.(); } catch (_e) {} } this._resizeOverlay = null;
-        if (this._focusIdleId) { GLib.source_remove(this._focusIdleId); this._focusIdleId = null; } if (this._fsIdleId) { GLib.source_remove(this._fsIdleId); this._fsIdleId = null; } this._restoreBoxPointer?.(); this._restoreBoxPointer = null;
+        if (this._focusIdleId) { GLib.source_remove(this._focusIdleId); this._focusIdleId = null; } if (this._fsIdleId) { GLib.source_remove(this._fsIdleId); this._fsIdleId = null; } this._restorePopupMotion?.(); this._restorePopupMotion = null; this._restoreBoxPointer?.(); this._restoreBoxPointer = null;
         if (this._openStateSigId) { try { this.menu.disconnect(this._openStateSigId); } catch (_e) {} this._openStateSigId = null; } if (this._keyPressSigId) { try { this.menu.actor.disconnect(this._keyPressSigId); } catch (_e) {} this._keyPressSigId = null; }
         for (const id of this._settingSignals) { try { this._settings.disconnect(id); } catch (_e) {} }
         if (this._ifaceSettings) { for (const id of this._ifaceSignals) { try { this._ifaceSettings.disconnect(id); } catch (_e) {} } this._ifaceSettings = null; }

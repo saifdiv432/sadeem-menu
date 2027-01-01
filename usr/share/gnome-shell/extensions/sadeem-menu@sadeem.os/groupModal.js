@@ -7,6 +7,7 @@ import Pango from 'gi://Pango';
 import St from 'gi://St';
 
 import * as I18n from './i18n.js';
+import * as Motion from './motion.js';
 
 function getAppGicon(appRecord) {
     try {
@@ -284,32 +285,35 @@ export class GroupModalOverlay extends St.Widget {
         scroll.clip_to_allocation = true;
         this._card.add_child(scroll);
 
-        this.visible = true;
         this._isOpen = true;
+        Motion.animateModalEnter(this, this._backdrop, this._card);
     }
 
-    close() {
+    close(immediate = false) {
         this._clearCleanupIdle();
         this._suppressCommit = true;
         this._isOpen = false;
         this._groupId = null;
-        this.visible = false;
         this._nameEntry = null;
         this._commitAndClose = null;
-        this._cleanupIdleId = GLib.idle_add(GLib.PRIORITY_DEFAULT, () => {
-            this._cleanupIdleId = null;
-            if (!this._isOpen) {
-                this._suppressCommit = true;
-                this._card?.destroy_all_children();
-                this._suppressCommit = false;
-            }
-            return GLib.SOURCE_REMOVE;
-        });
         this._suppressCommit = false;
+        Motion.animateModalExit(this, this._backdrop, this._card, () => {
+            this._cleanupIdleId = GLib.idle_add(GLib.PRIORITY_DEFAULT, () => {
+                this._cleanupIdleId = null;
+                if (!this._isOpen) {
+                    this._suppressCommit = true;
+                    this._card?.destroy_all_children();
+                    this._suppressCommit = false;
+                }
+                return GLib.SOURCE_REMOVE;
+            });
+        }, immediate);
     }
 
     destroy() {
         this._clearCleanupIdle();
+        this._backdrop?.remove_all_transitions?.();
+        this._card?.remove_all_transitions?.();
         this._suppressCommit = true;
         this._isOpen = false;
         this._groupId = null;

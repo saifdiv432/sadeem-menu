@@ -2274,6 +2274,123 @@ print('GNOME51_ALLOCBOX_ALL_LAYOUTS_OK');
         self.assertEqual(g51_res.returncode, 0, f"GNOME 51 ActorBox test failed:\n{g51_res.stderr}\n{g51_res.stdout}")
         self.assertIn("GNOME51_ALLOCBOX_ALL_LAYOUTS_OK", g51_res.stdout)
 
+    def test_phase_d2_unified_menu_motion(self):
+        motion_path = os.path.join(MENU_DIR, "motion.js")
+        self.assertTrue(os.path.isfile(motion_path), "motion.js must exist in sadeem-menu")
+
+        with open(os.path.join(REPO_ROOT, "sadeem-menu.spec"), "r", encoding="utf-8") as f:
+            self.assertIn("motion.js", f.read(), "sadeem-menu.spec must package motion.js")
+
+        with open(os.path.join(MENU_DIR, "menuUI.js"), "r", encoding="utf-8") as f:
+            ui_src = f.read()
+        self.assertIn("Motion.installMenuPopupMotion", ui_src)
+        self.assertIn("Motion.crossfadeViewActor", ui_src)
+        self.assertIn("_restorePopupMotion", ui_src)
+
+        with open(os.path.join(MENU_DIR, "groupModal.js"), "r", encoding="utf-8") as f:
+            gm_src = f.read()
+        self.assertIn("Motion.animateModalEnter", gm_src)
+        self.assertIn("Motion.animateModalExit", gm_src)
+
+        with open(os.path.join(MENU_DIR, "contextMenu.js"), "r", encoding="utf-8") as f:
+            cm_src = f.read()
+        self.assertIn("Motion.animateContextEnter", cm_src)
+        self.assertIn("Motion.animateContextExit", cm_src)
+
+        motion_uri = "file://" + os.path.abspath(motion_path)
+        js = f"""
+import Clutter from 'gi://Clutter';
+import * as M from '{motion_uri}';
+
+function assert(c, m) {{ if (!c) throw new Error(m); }}
+
+assert(M.SHOW_DURATION_MS === 260, 'show must be 260ms');
+assert(M.HIDE_DURATION_MS === 180, 'hide must be 180ms');
+assert(M.MORPH_DURATION_MS === 360, 'morph must be 360ms');
+assert(M.SHOW_MODE === Clutter.AnimationMode.EASE_OUT_QUINT, 'show mode must be EASE_OUT_QUINT');
+assert(M.HIDE_MODE === Clutter.AnimationMode.EASE_IN_QUAD, 'hide mode must be ease-in');
+assert(Math.abs(M.MENU_ORIGIN_SCALE - 0.92) < 0.0001, 'origin scale must be 0.92');
+
+// Edge pivot computation: bottom bar vs top bar vs fullscreen
+const botOrigin = M.computeMenuEdgeOrigin({{ isTopAnchored: false, isRtl: false, mode: 'board', buttonCenterX: 140, menuX: 40, menuW: 1000 }});
+assert(botOrigin.pivotY === 1.0 && Math.abs(botOrigin.pivotX - 0.10) < 0.001 && botOrigin.offsetY > 0, 'bottom board pivot');
+
+const topOrigin = M.computeMenuEdgeOrigin({{ isTopAnchored: true, isRtl: true, mode: 'board', buttonCenterX: 980, menuX: 80, menuW: 1000 }});
+assert(topOrigin.pivotY === 0.0 && Math.abs(topOrigin.pivotX - 0.90) < 0.001 && topOrigin.offsetY < 0, 'top rtl board pivot');
+
+const fsOrigin = M.computeMenuEdgeOrigin({{ mode: 'fullscreen' }});
+assert(fsOrigin.pivotX === 0.5 && fsOrigin.pivotY === 0.5 && fsOrigin.offsetY === 0, 'fullscreen pivot');
+
+// Popup open/close motion hook + interrupt reversal + reduced motion
+M.setAnimationsOverrideForTest(true);
+let origOpened = 0;
+let origClosed = 0;
+const fakeBp = {{
+    visible: false,
+    scale_x: 1,
+    scale_y: 1,
+    opacity: 255,
+    translation_y: 0,
+    pivot: null,
+    lastEase: null,
+    removed: 0,
+    get_transformed_position() {{ return [100, 300]; }},
+    get_transformed_size() {{ return [1000, 600]; }},
+    set_pivot_point(x, y) {{ this.pivot = [x, y]; }},
+    remove_all_transitions() {{ this.removed++; }},
+    ease(p) {{ this.lastEase = p; }},
+    open(anim, cb) {{ origOpened++; this.visible = true; cb?.(); }},
+    close(anim, cb) {{ origClosed++; this.visible = false; cb?.(); }},
+}};
+const fakeBtn = {{
+    get_transformed_position() {{ return [120, 960]; }},
+    get_transformed_size() {{ return [48, 48]; }},
+}};
+const restore = M.installMenuPopupMotion(fakeBp, () => ({{
+    isTopAnchored: false,
+    isRtl: false,
+    mode: 'board',
+    menuW: 1000,
+    buttonActor: fakeBtn,
+}}));
+
+fakeBp.open(1);
+assert(origOpened === 1 && fakeBp.pivot[1] === 1.0, 'open sets bottom edge pivot');
+assert(Math.abs(fakeBp.scale_x - 0.92) < 0.001 && fakeBp.opacity === 0, 'open starts from scale 0.92 + opacity 0');
+assert(fakeBp.lastEase.duration === 260 && fakeBp.lastEase.mode === M.SHOW_MODE && fakeBp.lastEase.scale_x === 1.0 && fakeBp.lastEase.opacity === 255, 'open eases 260ms EASE_OUT_QUINT');
+
+fakeBp.close(1);
+assert(fakeBp.lastEase.duration === 180 && fakeBp.lastEase.mode === M.HIDE_MODE && fakeBp.lastEase.scale_x === 0.92 && fakeBp.lastEase.opacity === 0, 'close eases 180ms ease-in back to 0.92');
+fakeBp.lastEase.onComplete();
+assert(origClosed === 1 && fakeBp.scale_x === 1.0 && fakeBp.opacity === 255, 'close resets transforms and calls origClose');
+
+// Group modal enter/exit & Context menu enter/exit with disabled animations
+M.setAnimationsOverrideForTest(false);
+const ov = {{ visible: false }};
+const bd = {{ opacity: 255, remove_all_transitions() {{}} }};
+const card = {{ scale_x: 1, scale_y: 1, opacity: 255, set_pivot_point() {{}}, remove_all_transitions() {{}} }};
+M.animateModalEnter(ov, bd, card);
+assert(ov.visible === true && card.scale_x === 1.0 && card.opacity === 255, 'modal enter sync when motion off');
+let modalHidden = 0;
+M.animateModalExit(ov, bd, card, () => {{ modalHidden++; }});
+assert(ov.visible === false && modalHidden === 1, 'modal exit sync when motion off');
+
+const ctxOv = {{ visible: true }};
+const ctxBox = {{ scale_x: 1, scale_y: 1, opacity: 255, set_pivot_point() {{}}, remove_all_transitions() {{}} }};
+M.animateContextEnter(ctxBox, {{ pivotX: 0, pivotY: 0 }});
+assert(ctxBox.scale_x === 1.0 && ctxBox.opacity === 255, 'ctx enter sync when motion off');
+let ctxHidden = 0;
+M.animateContextExit(ctxOv, ctxBox, () => {{ ctxHidden++; }});
+assert(ctxOv.visible === false && ctxHidden === 1, 'ctx exit sync when motion off');
+
+restore();
+M.setAnimationsOverrideForTest(null);
+print('MENU_MOTION_D2_OK');
+"""
+        res = _run_gjs_script(js)
+        self.assertEqual(res.returncode, 0, f"Phase D2 motion test failed:\n{res.stderr}\n{res.stdout}")
+        self.assertIn("MENU_MOTION_D2_OK", res.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

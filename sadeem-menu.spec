@@ -37,6 +37,7 @@ for f in \
   layoutViews.js \
   menuUI.js \
   metadata.json \
+  motion.js \
   resizeManager.js \
   searchEngine.js \
   sidebarView.js \
